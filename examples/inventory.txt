@@ -1,0 +1,2 @@
+demo-01@example.com|ExamplePasswordOnly|DEMO_REFRESH_TOKEN|DEMO_CLIENT_ID|recovery-01@example.com
+demo-02@example.com|AnotherExamplePassword|DEMO_REFRESH_TOKEN_2|DEMO_CLIENT_ID|recovery-02@example.com

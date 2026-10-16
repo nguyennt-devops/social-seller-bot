@@ -1,0 +1,122 @@
+# Nhận nạp tiền tự động qua Pay2S
+
+Endpoint đã xây cho **Webhook người dùng** của Pay2S (giao dịch ngân hàng):
+
+```http
+POST https://YOUR_API_DOMAIN/api/webhooks/pay2s
+Authorization: Bearer YOUR_PAY2S_HOOK_TOKEN
+Content-Type: application/json
+```
+
+Đây là webhook giao dịch ngân hàng được tạo trong dashboard Pay2S, không phải IPN Collection Link hay webhook OAuth. API mua hàng của khách vẫn dùng GET; endpoint này dành riêng cho Pay2S gửi POST.
+
+Nguồn đối chiếu:
+
+- [Tài liệu kỹ thuật Webhook](https://developer.pay2s.vn/docs/webhook/tai-lieu-ky-thuat/)
+- [Tạo Hook](https://developer.pay2s.vn/docs/webhook/create-hook/)
+- [Phân biệt với IPN thanh toán](https://developer.pay2s.vn/docs/api/instant-payment-notification/)
+
+## Cấu hình
+
+Trong `.env`:
+
+```dotenv
+API_ENABLED=true
+API_BASE_URL=https://YOUR_API_DOMAIN
+PAY2S_WEBHOOK_ENABLED=true
+PAY2S_WEBHOOK_TOKEN=TOKEN_LAY_KHI_TAO_HOOK_PAY2S
+PAY2S_GATEWAY=ACB
+BANK_NAME=ACB
+BANK_ACCOUNT=00123456789
+BANK_OWNER=TEN CHU TAI KHOAN
+MANUAL_TOPUPS_ENABLED=false
+```
+
+Thay ngân hàng, tài khoản, chủ tài khoản bằng thông tin nhận tiền thật. `PAY2S_GATEWAY` phải khớp trường `gateway` trong giao dịch, ví dụ `ACB`, `MB`. `BANK_ACCOUNT` phải khớp chính xác chuỗi `accountNumber`; giữ số 0 đầu. Với tài khoản ảo, dùng đúng số được Pay2S gửi trong `accountNumber`.
+
+Trên dashboard Pay2S, tạo Webhook cho tài khoản nhận tiền, chọn **Nhận tiền**, đặt Endpoint là URL ở trên. Sao chép token Hook được Pay2S hiển thị lúc tạo vào `PAY2S_WEBHOOK_TOKEN`; đây là token riêng, không phải API key `sk_...` của khách. Khởi động lại bot sau khi điền cấu hình. Chưa có token/tài khoản thì giữ `PAY2S_WEBHOOK_ENABLED=false`.
+
+Server mặc định nghe local port 8000; đưa endpoint ra domain HTTPS bằng reverse proxy như API mua hàng. Dùng cùng server và database, không cần tiến trình thanh toán riêng. Không cần gọi API đăng ký Hook hay lưu mật khẩu tài khoản Pay2S trong bot.
+
+## Luồng nạp tiền
+
+1. Khách chọn Nạp tiền trong bot: 10.000, 50.000, 100.000, 200.000, 500.000 hoặc Số khác (10.000–10.000.000).
+2. Bot tạo mã nạp ngẫu nhiên 13 ký tự chữ in hoa và số, ví dụ `A1B2C3D4E5F6G`, gọi API VietQR của Pay2S rồi gửi ảnh QR cùng thông tin ngân hàng và nội dung chuyển khoản. QR điền sẵn số tiền và nội dung; không có nút mở link thanh toán.
+3. Khách chuyển **đúng số tiền và nội dung**.
+4. Pay2S gửi giao dịch tới endpoint. Bot kiểm tra token, ngân hàng, tài khoản, chiều tiền vào, mã nạp và số tiền.
+5. Nếu khớp một yêu cầu đang chờ và còn hạn **10 phút từ lúc tạo**, bot cộng ví đúng một lần, lưu lịch sử nạp và gửi thông báo cho khách.
+
+Hạn nạp lưu cố định trong `topups.expires_at`, không gia hạn khi mở lại yêu cầu hoặc khởi động server. Từ giây thứ 600, yêu cầu chuyển sang `expired`; tạo lại sẽ có mã mới. Thời điểm kiểm tra là lúc server xử lý webhook, không dựa vào `transactionDate` do ngân hàng gửi. Giao dịch đến sau hạn được lưu `review` với lý do `topup_expired` để admin đối soát qua `/paymentissues`, không tự cộng ví. QR trong tin nhắn cũ vẫn có thể quét nên khách cần tạo yêu cầu mới khi hết hạn.
+
+### Ảnh QR chuyển khoản
+
+Theo [tài liệu VietQR Pay2S](https://developer.pay2s.vn/docs/vietqr/generate/), bot gọi `POST https://api.pay2s.vn/vietqr/generate` bằng JSON, không gửi token Hook, API key hay chữ ký. Body dùng `accountNo=BANK_ACCOUNT`, `accountName=BANK_OWNER`, `bankCode=PAY2S_GATEWAY` (chế độ thủ công có thể dùng BANK_NAME dạng mã, ví dụ ACB), `amount=số tiền nạp`, `addInfo=mã nạp`, `maskAccount=false`. Không gửi trường `template` để lấy QR không khung.
+
+Chỉ chấp nhận HTTP 200 và `code="00"`, giải mã PNG từ `data.qrDataURL` rồi đặt nguyên ảnh QR trong khung trắng bo góc, viền xanh nhạt và bóng nhẹ trên nền xanh nhạt. Gửi một ảnh PNG tĩnh trực tiếp vào Telegram. `data.qrCode` là dữ liệu QR, không phải link ảnh. Tạo QR không tạo Collection Link và không xác nhận đã thanh toán. Nếu Pay2S lỗi hoặc quá thời gian chờ, bot báo thử lại; mở lại cùng yêu cầu còn hạn giữ mã và hạn ban đầu.
+
+`PAY2S_WEBHOOK_ENABLED=true` tự bật luồng tạo yêu cầu nạp; không cần bật duyệt thủ công. Tạo yêu cầu không cộng số dư. Bot chỉ cộng số tiền đúng bằng yêu cầu nạp; không tự cộng tiền thiếu/thừa hoặc suy ra user từ tên người chuyển.
+
+## Payload Pay2S
+
+Mẫu dữ liệu kiểm thử, không phải giao dịch thật:
+
+```json
+{
+  "transactions": [
+    {
+      "id": 10001,
+      "gateway": "ACB",
+      "transactionDate": "2026-10-16 10:00:00",
+      "transactionNumber": "BANK-TXN-10001",
+      "accountNumber": "00123456789",
+      "content": "CHUYEN TIEN A1B2C3D4E5F6G",
+      "transferType": "IN",
+      "transferAmount": 20000,
+      "checksum": "PAY2S-UNIQUE-TRANSACTION",
+      "paymentCode": "A1B2C3D4E5F6G"
+    }
+  ]
+}
+```
+
+Mảng `transactions` có từ 1–100 giao dịch, body tối đa 1 MB. Receiver cũng nhận một object giao dịch trực tiếp theo các ví dụ dashboard cũ. `id` nhận số nguyên hoặc chuỗi; số tiền phải là số nguyên dương. Tài khoản giữ dạng chuỗi. Chấp nhận trường bổ sung; không yêu cầu `extraData` hoặc thông tin người chuyển.
+
+Mã nạp được tìm trong `content` hoặc `paymentCode` (nếu có), không phân biệt hoa/thường, và đối chiếu chính xác với `topups.reference`. Chỉ khớp nguyên mã 13 ký tự có cả chữ và số; nếu xuất hiện hai mã khác nhau thì không cộng tự động. Mỗi mã mới không có tiền tố hoặc dấu gạch, được kiểm tra trùng và lưu cố định theo yêu cầu nạp. Mã `NAP<ID>` của yêu cầu cũ vẫn được hỗ trợ; cập nhật không đổi nội dung chuyển khoản đã gửi cho khách.
+
+Nếu Hook Pay2S đang lọc riêng tiền tố NAP, bỏ bộ lọc đó hoặc đổi mẫu nhận diện thành mã 13 ký tự `[A-Z0-9]{13}`. Receiver tự đọc mã từ content nên không bắt buộc Pay2S gửi paymentCode.
+
+Receiver xác thực bằng token Bearer theo tài liệu User Webhook. `checksum` được dùng làm định danh chống trùng nếu có; không coi trường này là chữ ký HMAC của IPN.
+
+## Xác nhận đã nhận webhook
+
+Sau khi lưu bền vững, endpoint trả **HTTP 200**:
+
+```json
+{"success": true}
+```
+
+Giao dịch, cập nhật yêu cầu nạp và cộng ví nằm trong cùng transaction database. Chống lặp theo Pay2S `id`, `checksum` (nếu có) hoặc bộ ngân hàng + tài khoản + mã giao dịch ngân hàng. Gửi lại cùng giao dịch hoặc admin duyệt đồng thời không cộng hai lần. Giao dịch khác cùng mã nạp đã được duyệt cũng không cộng thêm.
+
+| Trường hợp | Xử lý |
+| --- | --- |
+| Đúng giao dịch nạp | Lưu `credited`, cộng ví và duyệt yêu cầu |
+| Gửi lại giao dịch đã nhận | ACK thành công, không cộng lại |
+| Tiền ra / sai ngân hàng / sai tài khoản | Lưu `ignored`, không cộng |
+| Không có mã nạp | Lưu `ignored`, không cộng |
+| Không tìm thấy yêu cầu / nhiều mã nạp / sai số tiền / yêu cầu bị từ chối | Lưu `review`, không cộng |
+| Yêu cầu đã duyệt trước đó | Lưu `already_approved`, không cộng |
+| Cùng ID giao dịch nhưng khác số tiền, tài khoản, chiều hoặc mã nạp | HTTP 409, `success=false`, không xử lý batch |
+| Token sai/thiếu | HTTP 401, `success=false` |
+| Body sai / quá lớn | HTTP 400 / 413, `success=false` |
+| Webhook chưa bật hoặc thiếu cấu hình | HTTP 503, `success=false` |
+| Lỗi database | Rollback cả batch, HTTP 500, `success=false`, Pay2S có thể gửi lại |
+
+ACK chỉ có nghĩa đã tiếp nhận và lưu giao dịch, không có nghĩa mọi giao dịch đều đã cộng ví. Giao dịch `review` cần shop đối soát. Không sửa payload rồi gửi lại cùng ID: sửa nghiệp vụ sau khi đối soát thay vì coi đó là giao dịch mới.
+
+Bot chạy bằng `bot.py` gửi thông báo Telegram sau khi lưu khoản nạp. Nếu Telegram không gửi được, tiền vẫn trong ví; khách dùng `/balance` để kiểm tra. Bản này không có hàng đợi gửi lại thông báo. Nếu chạy `api.py` riêng, webhook vẫn cộng ví nhưng không gửi thông báo Telegram.
+
+## Kiểm tra vận hành
+
+Admin dùng `/paymentissues` để xem tối đa 20 giao dịch mới nhất cần kiểm tra. Bảng `pay2s_transactions` lưu trạng thái và lý do đối soát. Dùng `/pending` để xem yêu cầu nạp chưa xử lý; chỉ `/approve ID` sau khi đã đối soát số tiền thực nhận. `/reject ID` từ chối yêu cầu. Các lệnh này chỉ dành cho admin.
+
+Giữ token Hook trong `.env`, không gửi cho khách. Access log Uvicorn đã tắt; không ghi token/raw payload ngân hàng vào log. Chưa đăng ký Hook hoặc thử giao dịch thật nếu chưa điền tài khoản và token Pay2S thật.

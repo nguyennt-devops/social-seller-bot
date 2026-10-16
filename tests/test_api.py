@@ -1,0 +1,348 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+from app.api.application import create_app
+from app.api_keys import hash_api_key
+from app.config import Config
+from app.errors import ShopError
+from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
+from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
+from app.storage.database import Database
+
+
+class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Database(str(Path(self.temp.name) / 'shop.db'))
+        await self.db.init()
+        self.keys = {}
+        for uid in (1, 2):
+            await self.db.ensure_user(uid, f'user{uid}', f'Customer {uid}')
+            topup = await self.db.create_topup(uid, 20000)
+            await self.db.process_topup(topup['id'], 999, True)
+            self.keys[uid] = await self.db.get_or_create_api_key(uid)
+        self.pid = await self.db.add_product('Mail', 'Test product', 120)
+        self.accounts = [
+            InventoryAccount(
+                f'user{i}',
+                ' secret,pass ',
+                '001234',
+                f'mail{i}@example.com',
+                'email-pw',
+                f'refresh{i}',
+                'client-id',
+                'recovery@example.com',
+                'recovery-pw',
+            )
+            for i in range(5)
+        ]
+        await self.db.add_inventory(self.pid, self.accounts)
+        self.cfg = Config(
+            bot_token='123456:FAKE_TEST_TOKEN', admin_ids=frozenset({999}), db_path=self.db.path
+        )
+        self.app = create_app(self.cfg, self.db)
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url='http://test'
+        )
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.temp.cleanup()
+
+    def params(self, uid=1):
+        return {'api_key': self.keys[uid]}
+
+    async def buy(self, uid=1, **kwargs):
+        body = {'product_id': self.pid, 'quantity': 1, **kwargs}
+        return await self.client.get('/api/buy', params={**self.params(uid), **body})
+
+    async def test_lifespan_health_and_generated_documentation(self):
+        async with self.app.router.lifespan_context(self.app):
+            response = await self.client.get('/health')
+        self.assertEqual(response.json(), {'status': 'ok'})
+        schema = (await self.client.get('/openapi.json')).json()
+        self.assertIn('/api/buy', schema['paths'])
+        self.assertNotIn('order_code', str(schema))
+        self.assertIn('order_id', schema['components']['schemas']['OrderResponse']['properties'])
+        for path, operations in schema['paths'].items():
+            self.assertEqual(set(operations), {'get'})
+            self.assertNotIn('/public', path)
+        self.assertEqual(schema['components']['securitySchemes']['APIKeyQuery']['in'], 'query')
+        self.assertEqual(
+            set(schema['components']['schemas']['InventoryAccount']['properties']),
+            set(INVENTORY_FIELDS),
+        )
+        self.assertEqual((await self.client.get('/docs')).status_code, 200)
+
+    async def test_stock_query_checks_one_product_without_exposing_accounts(self):
+        response = await self.client.get(
+            '/api/stock', params={**self.params(), 'product_id': self.pid}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'product_id': self.pid, 'stock': 5})
+        self.assertNotIn('secret,pass', response.text)
+        for params in ({'product_id': 99999}, {'product_id': 0}, {}, {'product_id': 'wrong'}):
+            response = await self.client.get('/api/stock', params={**self.params(), **params})
+            self.assertEqual(
+                response.status_code, 404 if params.get('product_id') == 99999 else 422
+            )
+        await self.db.set_product(self.pid, active=0)
+        response = await self.client.get(
+            '/api/stock', params={**self.params(), 'product_id': self.pid}
+        )
+        self.assertEqual(response.status_code, 404)
+
+    async def test_buy_requires_query_parameters_and_only_get_creates_order(self):
+        for missing in ({}, {'product_id': self.pid}, {'quantity': 1}):
+            response = await self.client.get('/api/buy', params={**self.params(), **missing})
+            self.assertEqual(response.status_code, 422)
+        params = {**self.params(), 'product_id': self.pid, 'quantity': 1}
+        self.assertEqual((await self.client.post('/api/buy', params=params)).status_code, 405)
+        self.assertEqual((await self.client.head('/api/buy', params=params)).status_code, 405)
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual(await self.db.history(1), [])
+
+    async def test_api_key_is_required_in_query(self):
+        for params, headers in (
+            ({}, {}),
+            ({'api_key': 'wrong'}, {}),
+            ({}, {'Authorization': 'Bearer ' + self.keys[1]}),
+        ):
+            response = await self.client.get('/api/balance', params=params, headers=headers)
+            self.assertEqual(response.status_code, 401)
+            self.assertNotIn(self.keys[1], response.text)
+        valid = await self.client.get('/api/balance', params=self.params())
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(valid.headers['Cache-Control'], 'no-store')
+        self.assertEqual(valid.headers['Referrer-Policy'], 'no-referrer')
+
+    async def test_products_return_entire_active_catalog_without_pagination(self):
+        response = await self.client.get('/api/balance', params=self.params())
+        self.assertEqual(response.json(), {'balance': 20000})
+        other = await self.db.add_product('Hidden', '', 200)
+        await self.db.set_product(other, active=0)
+        async with self.db.connect() as conn:
+            await conn.executemany(
+                'INSERT INTO products(name, description, price) VALUES(?,?,?)',
+                [(f'Product {i}', '', 150) for i in range(110)],
+            )
+            await conn.commit()
+        response = await self.client.get('/api/products', params=self.params())
+        body = response.json()
+        self.assertEqual(set(body), {'items'})
+        self.assertEqual(len(body['items']), 111)
+        self.assertNotIn(other, {item['id'] for item in body['items']})
+        self.assertEqual(body['items'][0]['stock'], 5)
+        self.assertEqual(set(body['items'][0]), {'id', 'name', 'price', 'stock', 'format'})
+        self.assertEqual(body['items'][0]['format'], DEFAULT_PRODUCT_FORMAT)
+        self.assertNotIn('secret,pass', response.text)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        legacy_params = await self.client.get(
+            '/api/products', params={**self.params(), 'offset': 100, 'limit': 1}
+        )
+        self.assertEqual(legacy_params.json(), body)
+        schema = (await self.client.get('/openapi.json')).json()
+        parameters = schema['paths']['/api/products']['get'].get('parameters', [])
+        self.assertFalse({'offset', 'limit'} & {param['name'] for param in parameters})
+        async with self.db.connect() as conn:
+            await conn.execute('UPDATE products SET active=0')
+            await conn.commit()
+        empty = await self.client.get('/api/products', params=self.params())
+        self.assertEqual(empty.json(), {'items': []})
+
+    async def test_concurrent_get_purchases_do_not_queue_extra_orders(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+        checkout = self.db.api_checkout
+
+        async def held_checkout(*args):
+            started.set()
+            await release.wait()
+            return await checkout(*args)
+
+        with patch.object(self.db, 'api_checkout', side_effect=held_checkout):
+            first = asyncio.create_task(self.buy())
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                responses = await asyncio.gather(*(self.buy() for _ in range(3)))
+            finally:
+                release.set()
+                completed = await asyncio.wait_for(first, timeout=5)
+        responses.append(completed)
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409, 409, 409])
+        for response in responses:
+            if response.status_code == 409:
+                self.assertEqual(response.json()['error']['code'], 'order_in_progress')
+                self.assertEqual(response.headers['Retry-After'], '2')
+        payloads = [r.json() for r in responses if r.status_code == 200]
+        for body in payloads:
+            self.assertEqual(
+                set(body),
+                {
+                    'order_id',
+                    'product_id',
+                    'product_name',
+                    'quantity',
+                    'amount',
+                    'format',
+                    'accounts',
+                },
+            )
+            self.assertRegex(body['order_id'], r'^ORD-[0-9]{8}-[A-Z0-9]{4}$')
+            self.assertEqual(set(body['accounts'][0]), set(INVENTORY_FIELDS))
+            self.assertEqual(body['format'], DEFAULT_PRODUCT_FORMAT)
+        self.assertEqual((await self.db.user(1))['balance'], 19880)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 4)
+        self.assertEqual(len(await self.db.history(1)), 1)
+
+    async def test_repeated_get_purchase_creates_new_order(self):
+        first = await self.buy()
+        second = await self.buy()
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertNotEqual(first.json()['order_id'], second.json()['order_id'])
+        self.assertNotEqual(first.json()['accounts'], second.json()['accounts'])
+        self.assertEqual((await self.db.user(1))['balance'], 19760)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 3)
+        schema = (await self.client.get('/openapi.json')).json()
+        self.assertNotIn('idempotency', str(schema).lower())
+
+    async def test_failures_do_not_charge_or_reserve_stock(self):
+        response = await self.buy(quantity=6)
+        self.assertEqual(
+            (response.status_code, response.json()['error']['code']), (409, 'out_of_stock')
+        )
+        response = await self.buy(max_unit_price=119)
+        self.assertEqual(
+            (response.status_code, response.json()['error']['code']), (409, 'price_limit_exceeded')
+        )
+        await self.db.set_product(self.pid, price=30000)
+        response = await self.buy()
+        self.assertEqual(
+            (response.status_code, response.json()['error']['code']), (402, 'insufficient_balance')
+        )
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 5)
+        async with self.db.connect() as conn:
+            for table in ('quotes', 'orders'):
+                row = await (await conn.execute(f'SELECT COUNT(*) FROM {table}')).fetchone()
+                self.assertEqual(row[0], 0)
+
+    async def test_request_validation_and_missing_product(self):
+        for body in (
+            {'quantity': 0},
+            {'quantity': 101},
+            {'quantity': True},
+            {'quantity': 'abc'},
+            {'quantity': 1.5},
+            {'product_id': -1},
+            {'max_unit_price': 0},
+        ):
+            response = await self.buy(**body)
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(set(response.json()), {'error'})
+            self.assertEqual(set(response.json()['error']), {'code', 'message'})
+            self.assertEqual(response.json()['error']['code'], 'invalid_request')
+            self.assertNotIn(self.keys[1], response.text)
+        self.assertEqual((await self.buy(product_id=99999)).status_code, 404)
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+
+    async def test_api_maximum_remains_100_even_when_stock_is_larger(self):
+        await self.db.add_inventory(
+            self.pid, [InventoryAccount(username=f'bulk{i}', password='pw') for i in range(100)]
+        )
+        too_many = await self.buy(quantity=101)
+        self.assertEqual(too_many.status_code, 422)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 105)
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        purchased = await self.buy(quantity=100)
+        self.assertEqual(purchased.status_code, 200)
+        self.assertEqual(purchased.json()['quantity'], 100)
+        self.assertEqual(len(purchased.json()['accounts']), 100)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 5)
+        self.assertEqual((await self.db.user(1))['balance'], 8000)
+
+    async def test_only_owner_can_retrieve_orders_and_histories_are_shared(self):
+        purchased = (await self.buy()).json()
+        obsolete = await self.client.get(
+            '/api/order', params={**self.params(), 'order_code': purchased['order_id']}
+        )
+        self.assertEqual(obsolete.status_code, 422)
+        response = await self.client.get(
+            '/api/order', params={**self.params(2), 'order_id': purchased['order_id']}
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn('secret,pass', response.text)
+        internal_id = (await self.db.history(1))[0]['id']
+        own = await self.client.get('/api/order', params={**self.params(), 'order_id': internal_id})
+        self.assertEqual(own.json(), purchased)
+        by_code = await self.client.get(
+            '/api/order', params={**self.params(), 'order_id': purchased['order_id']}
+        )
+        self.assertEqual(by_code.json(), purchased)
+        forbidden = await self.client.get(
+            '/api/order', params={**self.params(2), 'order_id': purchased['order_id']}
+        )
+        self.assertEqual(forbidden.status_code, 404)
+        self.assertNotIn('secret,pass', forbidden.text)
+        rows = await self.client.get('/api/orders', params=self.params())
+        self.assertEqual(set(rows.json()), {'items', 'has_more'})
+        self.assertEqual(
+            set(rows.json()['items'][0]),
+            {'order_id', 'product_id', 'product_name', 'quantity', 'amount'},
+        )
+        self.assertEqual(rows.json()['items'][0]['order_id'], purchased['order_id'])
+        self.assertNotIn('accounts', rows.json()['items'][0])
+        self.assertEqual(
+            (await self.client.get('/api/orders', params=self.params(2))).json()['items'], []
+        )
+
+    async def test_legacy_key_is_upgraded_once_and_fixed_key_is_not_stored_in_plaintext(self):
+        old_key = 'sk_live_' + 'a' * 43
+        async with self.db.connect() as conn:
+            await conn.execute(
+                'UPDATE api_keys SET key_hash=?, key_ciphertext=NULL WHERE user_id=1',
+                (hash_api_key(old_key),),
+            )
+            await conn.commit()
+        self.keys[1] = await self.db.get_or_create_api_key(1)
+        self.assertRegex(self.keys[1], r'^sk_[A-Za-z0-9_-]{43}$')
+        self.assertEqual(await self.db.get_or_create_api_key(1), self.keys[1])
+        response = await self.client.get('/api/balance', params={'api_key': old_key})
+        self.assertEqual(response.status_code, 401)
+        with self.assertRaises(ShopError) as ctx:
+            await self.db.api_checkout(hash_api_key(old_key), self.pid, 1)
+        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertEqual(
+            (await self.client.get('/api/balance', params=self.params())).status_code, 200
+        )
+        async with self.db.connect() as conn:
+            row = await (await conn.execute('SELECT * FROM api_keys WHERE user_id=1')).fetchone()
+            self.assertEqual(row['key_hash'], hash_api_key(self.keys[1]))
+            self.assertTrue(row['key_ciphertext'])
+            self.assertNotIn(self.keys[1], str(tuple(row)))
+            self.assertNotIn(old_key, str(tuple(row)))
+
+    async def test_api_and_telegram_cannot_buy_same_last_account(self):
+        # Four prior purchases leave one account for the simultaneous requests.
+        await self.buy(quantity=4)
+        quote = await self.db.create_quote(2, self.pid, 1)
+        api_response, telegram_result = await asyncio.gather(
+            self.buy(),
+            self.db.checkout(2, quote['token']),
+            return_exceptions=True,
+        )
+        if isinstance(telegram_result, ShopError):
+            self.assertEqual(api_response.status_code, 200)
+        else:
+            self.assertEqual(api_response.status_code, 409)
+        self.assertEqual((await self.db.product(self.pid))['stock'], 0)
+        self.assertEqual(sum([(await self.db.user(uid))['balance'] for uid in (1, 2)]), 39400)
+
+
+if __name__ == '__main__':
+    unittest.main()

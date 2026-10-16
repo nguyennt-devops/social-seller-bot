@@ -1,0 +1,1 @@
+"""app.inventory package."""

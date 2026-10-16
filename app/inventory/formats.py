@@ -1,0 +1,73 @@
+"""Map a product's named columns to pipe-delimited TXT deliveries."""
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+DEFAULT_PRODUCT_FORMAT = 'Username|Password|TwoFA|Email|EmailPassword|RefreshToken|ClientId|EmailRecovery|PasswordRecovery'
+
+FIELD_ALIASES = {
+    'username': 'username',
+    'id': 'username',
+    'login': 'username',
+    'password': 'password',
+    'pass': 'password',
+    'twofa': 'two_fa',
+    '2fa': 'two_fa',
+    'email': 'email',
+    'emailpassword': 'email_password',
+    'refreshtoken': 'refresh_token',
+    'clientid': 'client_id',
+    'emailrecovery': 'email_recovery',
+    'recoveryemail': 'email_recovery',
+    'passwordrecovery': 'recovery_password',
+    'recoverypassword': 'recovery_password',
+}
+
+
+class ProductFormatError(ValueError):
+    pass
+
+
+def format_fields(value: str) -> tuple[str, ...]:
+    labels = value.split('|')
+    if not 1 <= len(labels) <= 9:
+        raise ProductFormatError('Format cần từ 1 đến 9 trường, cách nhau bằng dấu |.')
+    result = []
+    for label in labels:
+        key = label.strip().replace('_', '').lower()
+        if not key or key not in FIELD_ALIASES:
+            raise ProductFormatError(
+                'Format có tên trường không hợp lệ. Ví dụ: Email|Password|RefreshToken|ClientId.'
+            )
+        result.append(FIELD_ALIASES[key])
+    if len(set(result)) != len(result):
+        raise ProductFormatError('Format không được lặp tên trường.')
+    return tuple(result)
+
+
+def normalize_format(value: str) -> str:
+    format_fields(value)
+    return '|'.join(label.strip() for label in value.split('|'))
+
+
+def validate_accounts(value: str, accounts: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    selected = format_fields(value)
+    for number, account in enumerate(accounts, 1):
+        for field in selected:
+            cell = account[field]
+            if field == 'recovery_password' and cell is None:
+                continue
+            if not isinstance(cell, str) or any(char in cell for char in ('|', '\n', '\r', '\x00')):
+                raise ProductFormatError(
+                    f'Dòng {number}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.'
+                )
+    return selected
+
+
+def render_accounts(value: str, accounts: Sequence[Mapping[str, Any]]) -> bytes:
+    selected = validate_accounts(value, accounts)
+    text = ''.join(
+        '|'.join(account[field] if account[field] is not None else '' for field in selected) + '\n'
+        for account in accounts
+    )
+    return text.encode('utf-8')

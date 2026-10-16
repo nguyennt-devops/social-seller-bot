@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import suppress
+
+import uvicorn
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import LinkPreviewOptions
+
+from app.api.application import create_app
+from app.config import load_config
+from app.i18n import tr, using_language
+from app.storage.database import Database
+from app.telegram.commands import setup_commands
+from app.telegram.shop import Shop
+from app.telegram.ui import money
+
+log = logging.getLogger(__name__)
+
+
+async def start_services(bot: Bot, shop: Shop):
+    dispatcher = shop.dispatcher()
+    if not shop.cfg.api_enabled:
+        await dispatcher.start_polling(bot, close_bot_session=False)
+        return
+
+    async def notify_topup(user_id: int, amount: int, reference: str):
+        user = await shop.db.user(user_id)
+        with using_language(user['language'] if user else 'vi'):
+            message = await bot.send_message(
+                user_id,
+                tr(
+                    '✅ Nạp tiền thành công\nĐã cộng: <b>{p0}</b>\n'
+                    'Mã nạp: {p1}\n\nDùng /balance để xem số dư.',
+                    p0=money(amount),
+                    p1=reference,
+                ),
+            )
+            await shop.db.remember_ui_page(user_id, message.message_id)
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(shop.cfg, shop.db, notify_topup=notify_topup),
+            host=shop.cfg.api_host,
+            port=shop.cfg.api_port,
+            access_log=False,
+            log_level='info',
+        )
+    )
+    api_task = asyncio.create_task(server.serve(), name='shop-api')
+    polling_task = None
+    try:
+        while not server.started:
+            if api_task.done():
+                await api_task
+                raise RuntimeError('API failed to start')
+            await asyncio.sleep(0.05)
+        log.info('API ready on %s:%s', shop.cfg.api_host, shop.cfg.api_port)
+        polling_task = asyncio.create_task(
+            dispatcher.start_polling(
+                bot,
+                close_bot_session=False,
+                handle_signals=False,
+            ),
+            name='shop-telegram',
+        )
+        done, _ = await asyncio.wait((api_task, polling_task), return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            await task
+    finally:
+        server.should_exit = True
+        if polling_task is not None:
+            polling_task.cancel()
+            await asyncio.gather(polling_task, return_exceptions=True)
+        if not api_task.done():
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.shield(api_task), timeout=10)
+        if not api_task.done():
+            api_task.cancel()
+        await asyncio.gather(api_task, return_exceptions=True)
+        await dispatcher.storage.close()
+
+
+async def main():
+    cfg = load_config()
+    db = Database(cfg.db_path)
+    await db.init()
+    shop = Shop(cfg, db)
+    async with Bot(
+        cfg.bot_token,
+        default=DefaultBotProperties(
+            parse_mode=ParseMode.HTML,
+            link_preview=LinkPreviewOptions(is_disabled=True),
+        ),
+    ) as bot:
+        await setup_commands(bot)
+        # Long polling; preserve queued updates and do not change webhook configuration silently.
+        webhook = await bot.get_webhook_info()
+        if webhook.url:
+            raise ValueError('Bot đang có webhook. Cần gỡ webhook trước khi chạy long polling.')
+        await start_services(bot, shop)
+
+
+def run_bot():
+    logging.basicConfig(
+        level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s'
+    )
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    except (ValueError, OSError) as exc:
+        raise SystemExit(str(exc))
+
+
+def run_api():
+    cfg = load_config()
+    uvicorn.run(create_app(cfg), host=cfg.api_host, port=cfg.api_port, access_log=False)
