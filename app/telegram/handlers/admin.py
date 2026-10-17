@@ -10,6 +10,7 @@ from aiogram.types import Message
 
 from app.errors import ShopError
 from app.i18n import tr, using_language
+from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.txt import MAX_TXT_BYTES, parse_inventory
 from app.telegram.context import HandlerGroup
 from app.telegram.pages import send_page
@@ -22,87 +23,141 @@ log = logging.getLogger(__name__)
 class AdminHandlers(HandlerGroup):
     """Product management, stock imports and payment reconciliation."""
 
-    def require_admin(self, event):
-        if user_of(event).id not in self.cfg.admin_ids:
-            raise ShopError(tr('Chức năng chỉ dành cho quản trị viên.'))
+    async def require_admin(self, event):
+        user_id = user_of(event).id
+        account = await self.db.user(user_id)
+        if user_id not in self.cfg.admin_ids and (account is None or account['role'] != 'admin'):
+            raise ShopError(tr('Lệnh không tồn tại.'))
 
     async def admin_help(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         await send_page(
             message,
             tr(
                 '<b>Quản Trị Cửa Hàng</b>\n'
                 '\n'
-                '/addproduct Tên|Mô tả|Giá_VND\n'
-                '/products — sản phẩm và tồn kho\n'
-                '/import ID — nhập TXT\n'
-                '/format ID Email|Password|... — định dạng TXT\n'
-                '/price ID GIÁ — đổi giá\n'
-                '/active ID 0 hoặc 1 — ẩn/hiện\n'
-                '/pending — yêu cầu nạp chờ duyệt\n'
-                '/approve ID — cộng ví sau đối soát\n'
-                '/reject ID — từ chối\n'
-                '/paymentissues — giao dịch Pay2S cần kiểm tra\n'
+                '/addproduct_admin Tên|Mô tả|Giá_VND|ProductType\n'
+                '/addproduct_admin Tên|Email|Password|...|Giá_VND|ProductType\n'
+                '/products_admin — sản phẩm và tồn kho\n'
+                '/import_admin ID — nhập TXT\n'
+                '/format_admin ID Email|Password|... — định dạng TXT\n'
+                '/type_admin ID ProductType — loại sản phẩm\n'
+                '/price_admin ID GIÁ — đổi giá\n'
+                '/active_admin ID 0 hoặc 1 — ẩn/hiện\n'
+                '/pending_admin — yêu cầu nạp chờ duyệt\n'
+                '/approve_admin ID — cộng ví sau đối soát\n'
+                '/reject_admin ID — từ chối\n'
+                '/paymentissues_admin — giao dịch Pay2S cần kiểm tra\n'
                 '/cancel — hủy nhập liệu'
             ),
         )
 
     async def add_product(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         try:
-            name, description, price = text_of(message).partition(' ')[2].split('|')
+            parts = text_of(message).partition(' ')[2].split('|')
+            format_value = None
+            if len(parts) in (3, 4):
+                name, description, price = parts[:3]
+                product_type = parts[3].strip() if len(parts) == 4 else 'default'
+            elif len(parts) >= 5:
+                name = parts[0]
+                description = ''
+                format_value = '|'.join(parts[1:-2])
+                price = parts[-2]
+                product_type = parts[-1].strip()
+                if not format_value or not product_type:
+                    raise ValueError
+            else:
+                raise ValueError
             price = int(price.strip())
         except ValueError:
-            raise ShopError(tr('Dùng: /addproduct Tên|Mô tả|Giá_VND'))
-        product_id = await self.db.add_product(name.strip(), description.strip(), price)
+            raise ShopError(
+                tr(
+                    'Dùng: /addproduct_admin Tên|Mô tả|Giá_VND|ProductType '
+                    'hoặc /addproduct_admin Tên|Email|Password|...|Giá_VND|ProductType'
+                )
+            )
+        product_id = await self.db.add_product(
+            name.strip(),
+            description.strip(),
+            price,
+            format=format_value or DEFAULT_PRODUCT_FORMAT,
+            product_type=product_type,
+        )
         await send_page(
             message,
-            tr('✅ Đã tạo sản phẩm #{p0}. Nạp kho: /import {p1}', p0=product_id, p1=product_id),
+            tr(
+                '✅ Đã tạo sản phẩm #{p0}. Nạp kho: /import_admin {p1}',
+                p0=product_id,
+                p1=product_id,
+            ),
         )
 
     async def admin_products(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         offset = 0
         while True:
             rows = await self.db.products(False, offset=offset, limit=20)
             if not rows:
                 if not offset:
-                    await send_page(message, tr('Chưa có sản phẩm. Dùng /addproduct để tạo.'))
+                    await send_page(message, tr('Chưa có sản phẩm. Dùng /addproduct_admin để tạo.'))
                 break
-            await send_page(
-                message,
-                '\n'.join(
-                    tr(
-                        '#{p0} · {p1} · {p2} · tồn {p3} · {p4}',
-                        p0=p['id'],
-                        p1=escape(p['name']),
-                        p2=money(p['price']),
-                        p3=p['stock'],
-                        p4=tr('Đang bán') if p['active'] else tr('Đang ẩn'),
-                    )
-                    for p in rows
-                ),
+            name_width, type_width = 26, 20
+            header = (
+                f'{"ID":>4}  {"Tên sản phẩm":<{name_width}}  '
+                f'{"Product Type":<{type_width}}  {"Giá":>10}  {"Tồn":>5}  Trạng thái'
             )
+            separator = '-' * len(header)
+            table_rows = [header, separator]
+            for product in rows:
+                name = (
+                    escape(product['name'][: name_width - 1] + '…')
+                    if len(product['name']) > name_width
+                    else escape(product['name'])
+                )
+                product_type = product['product_type'] or 'default'
+                product_type = (
+                    escape(product_type[: type_width - 1] + '…')
+                    if len(product_type) > type_width
+                    else escape(product_type)
+                )
+                status = 'Đang bán' if product['active'] else 'Đang ẩn'
+                table_rows.append(
+                    f'{product["id"]:>4}  {name:<{name_width}}  {product_type:<{type_width}}  '
+                    f'{money(product["price"]):>10}  {product["stock"]:>5}  {status}'
+                )
+            await send_page(message, '<pre>' + '\n'.join(table_rows) + '</pre>')
             offset += len(rows)
 
     async def set_format(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         try:
             _, product_id, value = text_of(message).split(maxsplit=2)
             product_id = int(product_id)
         except ValueError:
-            raise ShopError(tr('Dùng: /format ID Email|Password|RefreshToken|ClientId'))
+            raise ShopError(tr('Dùng: /format_admin ID Email|Password|RefreshToken|ClientId'))
         await self.db.set_product(product_id, format=value)
         await send_page(message, tr('✅ Đã cập nhật format TXT cho sản phẩm.'))
 
+    async def set_product_type(self, message: Message):
+        await self.require_admin(message)
+        try:
+            _, product_id, product_type = text_of(message).split(maxsplit=2)
+            product_id = int(product_id)
+        except ValueError:
+            raise ShopError('Dùng: /type_admin ID ProductType')
+        await self.db.set_product(product_id, product_type=product_type.strip())
+        await send_page(message, '✅ Đã cập nhật product type cho sản phẩm.')
+
     async def edit_product(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         try:
             cmd, product_id, value = text_of(message).split()
             product_id, value = int(product_id), int(value)
         except ValueError:
-            raise ShopError(tr('Dùng: /price ID GIÁ hoặc /active ID 0 hoặc 1'))
-        if cmd.split('@')[0] == '/price':
+            raise ShopError(tr('Dùng: /price_admin ID GIÁ hoặc /active_admin ID 0 hoặc 1'))
+        if cmd.split('@')[0] == '/price_admin':
             await self.db.set_product(product_id, price=value)
         else:
             if value not in (0, 1):
@@ -111,11 +166,11 @@ class AdminHandlers(HandlerGroup):
         await send_page(message, tr('✅ Đã cập nhật sản phẩm.'))
 
     async def import_start(self, message: Message, state: FSMContext):
-        self.require_admin(message)
+        await self.require_admin(message)
         try:
             product_id = int(text_of(message).split()[1])
         except (ValueError, IndexError):
-            raise ShopError(tr('Dùng: /import PRODUCT_ID rồi gửi file TXT.'))
+            raise ShopError(tr('Dùng: /import_admin PRODUCT_ID rồi gửi file TXT.'))
         product = await self.db.product(product_id)
         if not product:
             raise ShopError(tr('Không tìm thấy sản phẩm.'))
@@ -134,7 +189,7 @@ class AdminHandlers(HandlerGroup):
         )
 
     async def import_file(self, message: Message, state: FSMContext):
-        self.require_admin(message)
+        await self.require_admin(message)
         document = message.document
         if document is None or not (document.file_name or '').lower().endswith('.txt'):
             raise ShopError(tr('Vui lòng gửi file .txt để nhập kho.'))
@@ -146,7 +201,7 @@ class AdminHandlers(HandlerGroup):
             raise ShopError(tr('Không tìm thấy sản phẩm.'))
         if product['format'] != data['format']:
             raise ShopError(
-                tr('Format sản phẩm đã thay đổi. Vui lòng dùng /import ID để nhập lại.')
+                tr('Format sản phẩm đã thay đổi. Vui lòng dùng /import_admin ID để nhập lại.')
             )
         content = io.BytesIO()
         await bot_of(message).download(document, destination=content)
@@ -164,7 +219,7 @@ class AdminHandlers(HandlerGroup):
         )
 
     async def pending(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         offset = 0
         while True:
             rows = await self.db.topups(pending_only=True, offset=offset, limit=20)
@@ -176,7 +231,7 @@ class AdminHandlers(HandlerGroup):
                 message,
                 '\n'.join(
                     tr(
-                        '{p0} · user {p1} · {p2}\n/approve {p3} hoặc /reject {p4}',
+                        '{p0} · user {p1} · {p2}\n/approve_admin {p3} hoặc /reject_admin {p4}',
                         p0=r['reference'],
                         p1=r['user_id'],
                         p2=money(r['amount']),
@@ -189,13 +244,13 @@ class AdminHandlers(HandlerGroup):
             offset += len(rows)
 
     async def process_topup(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         try:
             command, raw_id = text_of(message).split()
             topup_id = int(raw_id)
         except ValueError:
-            raise ShopError(tr('Dùng: /approve ID hoặc /reject ID'))
-        approve = command.split('@')[0] == '/approve'
+            raise ShopError(tr('Dùng: /approve_admin ID hoặc /reject_admin ID'))
+        approve = command.split('@')[0] == '/approve_admin'
         row = await self.db.process_topup(topup_id, user_of(message).id, approve)
         action = tr('đã được cộng ví') if approve else tr('đã bị từ chối')
         await send_page(message, tr('✅ Yêu cầu #{p0} {p1}.', p0=topup_id, p1=action))
@@ -217,7 +272,7 @@ class AdminHandlers(HandlerGroup):
             log.warning('Topup processed but customer notification failed; topup=%s', topup_id)
 
     async def payment_issues(self, message: Message):
-        self.require_admin(message)
+        await self.require_admin(message)
         rows = await self.db.payment_issues()
         reasons = {
             'ambiguous_reference': tr('Nhiều mã nạp'),

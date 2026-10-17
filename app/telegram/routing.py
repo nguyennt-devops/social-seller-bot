@@ -21,7 +21,7 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
     router.callback_query.outer_middleware(guard)
     router.message.register(shop.accounts.home, CommandStart())
     for handler, commands in (
-        (shop.catalog.catalog, ('menu', 'buy', 'mua')),
+        (shop.catalog.catalog, ('menu', 'product', 'buy', 'mua')),
         (shop.accounts.balance, ('balance',)),
         (shop.payments.topup_menu, ('topup', 'nap')),
         (shop.orders.history, ('history',)),
@@ -30,15 +30,16 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
         (shop.navigation.cancel, ('cancel',)),
         (shop.navigation.language_menu, ('language',)),
         (shop.navigation.whoami, ('id',)),
-        (shop.admin.admin_help, ('admin',)),
-        (shop.admin.add_product, ('addproduct',)),
-        (shop.admin.admin_products, ('products', 'stock')),
-        (shop.admin.edit_product, ('price', 'active')),
-        (shop.admin.set_format, ('format',)),
-        (shop.admin.import_start, ('import',)),
-        (shop.admin.pending, ('pending',)),
-        (shop.admin.process_topup, ('approve', 'reject')),
-        (shop.admin.payment_issues, ('paymentissues',)),
+        (shop.admin.admin_help, ('admin_admin',)),
+        (shop.admin.add_product, ('addproduct_admin',)),
+        (shop.admin.admin_products, ('products_admin', 'stock_admin')),
+        (shop.admin.edit_product, ('price_admin', 'active_admin')),
+        (shop.admin.set_format, ('format_admin',)),
+        (shop.admin.set_product_type, ('type_admin',)),
+        (shop.admin.import_start, ('import_admin',)),
+        (shop.admin.pending, ('pending_admin',)),
+        (shop.admin.process_topup, ('approve_admin', 'reject_admin')),
+        (shop.admin.payment_issues, ('paymentissues_admin',)),
     ):
         router.message.register(handler, Command(*commands))
     router.message.register(shop.admin.import_file, ShopStates.inventory, F.document)

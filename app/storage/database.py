@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Collection, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,8 +35,15 @@ from app.storage.migrations import SchemaMigrations
 class Database:
     """Persist accounts, orders and payments with atomic wallet and stock updates."""
 
-    def __init__(self, path: str):
+    def __init__(
+        self,
+        path: str,
+        admin_ids: Collection[int] | None = None,
+        settings: Mapping[str, str] | None = None,
+    ):
         self.path = path
+        self.admin_ids = frozenset(admin_ids or ())
+        self.settings = dict(settings or {})
         self.api_key_path = Path(path).with_suffix('.api-key')
         self._key_vault: ApiKeyVault | None = None
         self.max_order_bytes = 40 * 1024 * 1024
@@ -49,6 +57,43 @@ class Database:
 
     async def init(self):
         await SchemaMigrations(self).apply()
+        if self.admin_ids:
+            await self._initialize_admin(self.admin_ids)
+        await self._save_settings()
+
+    async def _save_settings(self) -> None:
+        if not self.settings:
+            return
+        async with self.connect() as conn:
+            await conn.executemany(
+                """
+                INSERT INTO settings(key, value) VALUES(?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                self.settings.items(),
+            )
+            await conn.commit()
+
+    async def _initialize_admin(self, admin_ids: Collection[int]) -> None:
+        admin_ids = frozenset(admin_ids)
+        if len(admin_ids) != 1:
+            raise ValueError('Chỉ được cấu hình đúng một ADMIN_IDS để tạo tài khoản admin.')
+        admin_id = next(iter(admin_ids))
+        async with self.connect() as conn:
+            await conn.execute('BEGIN IMMEDIATE')
+            await conn.execute(
+                "UPDATE users SET role='user' WHERE role='admin' AND user_id<>?", (admin_id,)
+            )
+            await conn.execute(
+                """
+                INSERT INTO users(user_id, full_name, role, created_at)
+                VALUES(?, 'Administrator', 'admin', ?)
+                ON CONFLICT(user_id) DO UPDATE SET role='admin'
+                """,
+                (admin_id, int(time.time())),
+            )
+            await conn.commit()
+        await self.get_or_create_api_key(admin_id)
 
     async def acquire_order_slot(self, user_id: int, token: str, limit: int, ttl: int):
         async with self.connect() as conn:
@@ -118,7 +163,24 @@ class Database:
         encrypted = await (
             await conn.execute('SELECT * FROM api_keys WHERE key_ciphertext IS NOT NULL LIMIT 1')
         ).fetchone()
-        self._key_vault = ApiKeyVault(self.api_key_path, require_existing=encrypted is not None)
+        setting = await (
+            await conn.execute(
+                "SELECT value FROM settings WHERE key='API_KEY_ENCRYPTION_KEY'"
+            )
+        ).fetchone()
+        if setting is not None:
+            self._key_vault = ApiKeyVault.from_key(setting['value'], self.api_key_path)
+        else:
+            self._key_vault = ApiKeyVault(
+                self.api_key_path, require_existing=encrypted is not None
+            )
+            await conn.execute(
+                """
+                INSERT INTO settings(key, value) VALUES('API_KEY_ENCRYPTION_KEY', ?)
+                ON CONFLICT(key) DO NOTHING
+                """,
+                (self.api_key_path.read_text(encoding='ascii'),),
+            )
         if encrypted is not None:
             self._read_api_key(encrypted)
 
@@ -130,14 +192,15 @@ class Database:
             raise RuntimeError('Stored API key does not match its authentication hash')
         return key
 
-    async def ensure_user(self, user_id: int, username: str | None, full_name: str):
+    async def ensure_user(self, user_id: int, _username: str | None, full_name: str):
         async with self.connect() as conn:
             await conn.execute(
                 """
-                INSERT INTO users(user_id, username, full_name, created_at) VALUES(?,?,?,?)
-                ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, full_name=excluded.full_name
+                INSERT INTO users(user_id, full_name, role, created_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET full_name=excluded.full_name
             """,
-                (user_id, username or '', full_name, int(time.time())),
+                (user_id, full_name, 'user', int(time.time())),
             )
             await conn.commit()
 
@@ -209,13 +272,20 @@ class Database:
             ).fetchone()
 
     async def add_product(
-        self, name: str, description: str, price: int, format: str = DEFAULT_PRODUCT_FORMAT
+        self,
+        name: str,
+        description: str,
+        price: int,
+        format: str = DEFAULT_PRODUCT_FORMAT,
+        product_type: str = 'default',
     ):
         if (
             not name.strip()
             or len(name) > 80
             or len(description) > 1000
             or not 1 <= price <= MAX_TOPUP
+            or not product_type.strip()
+            or len(product_type.strip()) > 80
         ):
             raise ShopError(
                 'Tên cần 1–80 ký tự, mô tả tối đa 1.000 ký tự, giá từ 1 đến 10.000.000.'
@@ -226,8 +296,8 @@ class Database:
             raise ShopError(str(exc)) from exc
         async with self.connect() as conn:
             cur = await conn.execute(
-                'INSERT INTO products(name, description, price, format) VALUES(?,?,?,?)',
-                (name.strip(), description, price, format),
+                'INSERT INTO products(name, description, price, format, product_type) VALUES(?,?,?,?,?)',
+                (name.strip(), description, price, format, product_type.strip()),
             )
             if cur.lastrowid is None:
                 raise RuntimeError('Product insert did not return an ID')
@@ -235,22 +305,49 @@ class Database:
             return cur.lastrowid
 
     async def set_product(
-        self, product_id: int, *, price=None, active=None, format: str | None = None
+        self,
+        product_id: int,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        price=None,
+        active=None,
+        format: str | None = None,
+        product_type: str | None = None,
     ):
+        if name is not None and (not name.strip() or len(name) > 80):
+            raise ShopError('Tên cần 1–80 ký tự.')
+        if description is not None and len(description) > 1000:
+            raise ShopError('Mô tả tối đa 1.000 ký tự.')
         if price is not None and not 1 <= price <= MAX_TOPUP:
             raise ShopError('Giá phải từ 1 đến 10.000.000.')
+        if active is not None and active not in (0, 1):
+            raise ShopError('Trạng thái chỉ nhận 0 hoặc 1.')
         if format is not None:
             try:
                 format = normalize_format(format)
             except ProductFormatError as exc:
                 raise ShopError(str(exc)) from exc
+        if product_type is not None and (
+            not product_type.strip() or len(product_type.strip()) > 80
+        ):
+            raise ShopError('Product type cần từ 1 đến 80 ký tự.')
         async with self.connect() as conn:
             cur = await conn.execute(
                 """
-                UPDATE products SET price=COALESCE(?, price), active=COALESCE(?, active),
-                    format=COALESCE(?, format) WHERE id=?
+                UPDATE products SET name=COALESCE(?, name), description=COALESCE(?, description),
+                    price=COALESCE(?, price), active=COALESCE(?, active),
+                    format=COALESCE(?, format), product_type=COALESCE(?, product_type) WHERE id=?
             """,
-                (price, active, format, product_id),
+                (
+                    name.strip() if name is not None else None,
+                    description if description is not None else None,
+                    price,
+                    active,
+                    format,
+                    product_type.strip() if product_type is not None else None,
+                    product_id,
+                ),
             )
             if not cur.rowcount:
                 raise ShopError('Không tìm thấy sản phẩm.')
@@ -274,10 +371,10 @@ class Database:
             for account in rows:
                 cur = await conn.execute(
                     f"""
-                    INSERT INTO inventory(product_id, {columns}) VALUES(?, {placeholders})
+                    INSERT INTO inventory(product_id, product_type, {columns}) VALUES(?, ?, {placeholders})
                     ON CONFLICT DO NOTHING
                 """,
-                    (product_id, *account.values()),
+                    (product_id, product['product_type'], *account.values()),
                 )
                 added += cur.rowcount
             await conn.commit()
@@ -751,13 +848,14 @@ class Database:
                 raise ShopError('Không tìm thấy đơn hàng của bạn.', 'order_not_found', 404)
             return row
 
-    async def order(self, order_id: int | str, user_id: int):
+    async def order(self, order_id: int | str, user_id: int, *, include_product_type: bool = False):
         row = await self.order_info(order_id, user_id)
+        columns = (*INVENTORY_FIELDS, 'product_type') if include_product_type else INVENTORY_FIELDS
         async with self.connect() as conn:
             items = list(
                 await (
                     await conn.execute(
-                        f'SELECT {", ".join(INVENTORY_FIELDS)} FROM inventory WHERE order_id=? ORDER BY id',
+                        f'SELECT {", ".join(columns)} FROM inventory WHERE order_id=? ORDER BY id',
                         (row['id'],),
                     )
                 ).fetchall()

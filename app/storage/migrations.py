@@ -25,14 +25,40 @@ class SchemaMigrations:
         async with self.database.connect() as conn:
             await conn.executescript(BASE_SCHEMA_SQL)
             await self._init_user_language(conn)
+            await self._init_user_roles(conn)
+            await self._remove_user_username(conn)
             await self._migrate_quote_quantity(conn)
             await self._init_inventory(conn)
             await self._init_topup_references(conn)
             await self._init_topup_expiry(conn)
             await self._init_product_formats(conn)
+            await self._init_product_types(conn)
             await self._init_order_ids(conn)
             await self.database._init_api_keys(conn)
             await conn.commit()
+
+    async def _init_product_types(self, conn: aiosqlite.Connection):
+        product_columns = {
+            row['name']
+            for row in await (await conn.execute('PRAGMA table_info(products)')).fetchall()
+        }
+        if 'product_type' not in product_columns:
+            await conn.execute(
+                "ALTER TABLE products ADD COLUMN product_type TEXT NOT NULL DEFAULT 'default'"
+            )
+        inventory_columns = {
+            row['name']
+            for row in await (await conn.execute('PRAGMA table_info(inventory)')).fetchall()
+        }
+        if 'product_type' not in inventory_columns:
+            await conn.execute(
+                "ALTER TABLE inventory ADD COLUMN product_type TEXT NOT NULL DEFAULT 'default'"
+            )
+            await conn.execute(
+                """UPDATE inventory SET product_type=COALESCE(
+                    (SELECT product_type FROM products WHERE products.id=inventory.product_id),
+                    'default')"""
+            )
 
     async def _init_user_language(self, conn: aiosqlite.Connection):
         columns = {
@@ -44,6 +70,52 @@ class SchemaMigrations:
                 "CHECK(language IN ('vi', 'en'))"
             )
             await conn.commit()
+
+    async def _init_user_roles(self, conn: aiosqlite.Connection):
+        columns = {
+            row['name'] for row in await (await conn.execute('PRAGMA table_info(users)')).fetchall()
+        }
+        if 'role' not in columns:
+            await conn.execute(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' "
+                "CHECK(role IN ('admin', 'user'))"
+            )
+
+    async def _remove_user_username(self, conn: aiosqlite.Connection):
+        columns = {
+            row['name'] for row in await (await conn.execute('PRAGMA table_info(users)')).fetchall()
+        }
+        if 'username' not in columns:
+            return
+        await conn.execute('PRAGMA foreign_keys=OFF')
+        try:
+            await conn.execute('BEGIN IMMEDIATE')
+            await conn.execute(
+                """CREATE TABLE users_new (
+                    user_id INTEGER PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'vi' CHECK(language IN ('vi', 'en')),
+                    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin', 'user')),
+                    balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
+                    total_topup INTEGER NOT NULL DEFAULT 0,
+                    total_spent INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL
+                )"""
+            )
+            await conn.execute(
+                """INSERT INTO users_new
+                    (user_id, full_name, language, role, balance, total_topup, total_spent, created_at)
+                    SELECT user_id, full_name, language, role, balance, total_topup, total_spent, created_at
+                    FROM users"""
+            )
+            await conn.execute('DROP TABLE users')
+            await conn.execute('ALTER TABLE users_new RENAME TO users')
+            await conn.commit()
+        except BaseException:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.execute('PRAGMA foreign_keys=ON')
 
     async def _init_topup_references(self, conn: aiosqlite.Connection):
         columns = {
@@ -208,6 +280,8 @@ class SchemaMigrations:
             await conn.execute('DROP INDEX IF EXISTS idx_inventory_stock')
         elif not set(INVENTORY_FIELDS).issubset(columns):
             raise RuntimeError('Unsupported inventory schema; migrate it before starting the bot')
+        # The legacy table is only a migration staging area; runtime never reads it.
+        await conn.execute('DROP TABLE IF EXISTS inventory_legacy_v1')
         info = list(await (await conn.execute('PRAGMA table_info(inventory)')).fetchall())
         recovery_column = next(row for row in info if row['name'] == 'recovery_password')
         if recovery_column['notnull']:

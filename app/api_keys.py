@@ -47,6 +47,17 @@ class ApiKeyVault:
                 'Cannot read API key encryption file; restore the original ' + path.name
             ) from exc
 
+    @classmethod
+    def from_key(cls, key: str, path: Path | None = None) -> 'ApiKeyVault':
+        try:
+            cipher = Fernet(key.encode('ascii'))
+        except (UnicodeEncodeError, ValueError) as exc:
+            raise RuntimeError('Stored API key encryption setting is invalid') from exc
+        vault = cls.__new__(cls)
+        vault.path = path
+        vault.cipher = cipher
+        return vault
+
     def encrypt(self, key: str) -> str:
         return self.cipher.encrypt(key.encode('utf-8')).decode('ascii')
 

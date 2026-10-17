@@ -56,7 +56,7 @@ class PrivateShopMiddleware(BaseMiddleware):
             account = await self.db.user(user.id)
             token = current_language.set(account['language'])
             pages_token = current_pages.set(PageSession(data['bot'], self.db, event))
-            is_admin = user.id in self.admin_ids
+            is_admin = account['role'] == 'admin' or user.id in self.admin_ids
             await self.sync_commands(data['bot'], message.chat.id, is_admin)
             result = await handler(event, data)
             await self.sync_commands(data['bot'], message.chat.id, is_admin)

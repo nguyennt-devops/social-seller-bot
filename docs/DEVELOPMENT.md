@@ -82,4 +82,4 @@ Webhook trùng không được cộng tiền lần nữa. Mã nạp có hạn 10
 
 Đường dẫn mặc định của `.env`, database và khóa mã hóa được tính từ thư mục gốc dự án trong `app/config.py`. Refactor hoặc chuyển module không được làm bot tạo database hay khóa mới ở một thư mục khác.
 
-Database thật, `.env`, khóa `.api-key` và các bản sao lưu không thuộc mã nguồn. Khi sao lưu hoặc chuyển server, luôn giữ database cùng khóa mã hóa. Các bước migration cũ vẫn cần để khôi phục và nâng cấp dữ liệu từ bản sao lưu.
+Database thật, `.env` và các bản sao lưu không thuộc mã nguồn. Khóa mã hóa API key nằm trong bảng `settings` của database. Khi sao lưu hoặc chuyển server, luôn giữ database nguyên vẹn. Các bước migration cũ vẫn cần để khôi phục và nâng cấp dữ liệu từ bản sao lưu.

@@ -3,8 +3,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cryptography.fernet import Fernet
-
 from app.api_keys import hash_api_key
 from app.errors import ShopError
 from app.storage.database import Database
@@ -48,26 +46,18 @@ class FixedApiKeyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, after)
         self.assertNotIn(key, str(before))
 
-    async def test_missing_encryption_file_fails_without_reissuing_keys(self):
+    async def test_database_setting_keeps_keys_when_encryption_file_is_removed(self):
         key = await self.db.get_or_create_api_key(1)
-        secret = self.db.api_key_path.read_bytes()
         self.db.api_key_path.unlink()
         reopened = Database(self.db.path)
-        with self.assertRaisesRegex(RuntimeError, 'encryption file is missing'):
-            await reopened.init()
-        self.assertFalse(self.db.api_key_path.exists())
-        self.db.api_key_path.write_bytes(secret)
         await reopened.init()
+        self.assertFalse(self.db.api_key_path.exists())
         self.assertEqual(await reopened.get_or_create_api_key(1), key)
 
-    async def test_wrong_encryption_file_fails_without_reissuing_keys(self):
+    async def test_database_setting_is_authoritative_over_encryption_file(self):
         key = await self.db.get_or_create_api_key(1)
-        secret = self.db.api_key_path.read_bytes()
-        self.db.api_key_path.write_bytes(Fernet.generate_key())
+        self.db.api_key_path.write_bytes(b'invalid-file-content')
         reopened = Database(self.db.path)
-        with self.assertRaisesRegex(RuntimeError, 'Cannot decrypt API key'):
-            await reopened.init()
-        self.db.api_key_path.write_bytes(secret)
         await reopened.init()
         self.assertEqual(await reopened.get_or_create_api_key(1), key)
 

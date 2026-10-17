@@ -4,10 +4,11 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DB_PATH: /app/data/shopmail.db
-      API_HOST: 0.0.0.0
+      DB_PATH: /app/data/bot.db
+      APP_ENV: production
+      PORT: "${SERVER_PORT:-${PORT:-8000}}"
     ports:
-      - "127.0.0.1:${API_PORT:-8000}:${API_PORT:-8000}"
+      - "127.0.0.1:${SERVER_PORT:-${PORT:-8000}}:${SERVER_PORT:-${PORT:-8000}}"
     volumes:
       - shop_data:/app/data
     stop_grace_period: 30s

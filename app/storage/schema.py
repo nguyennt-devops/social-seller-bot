@@ -4,20 +4,25 @@ BASE_SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users (
     user_id INTEGER PRIMARY KEY,
-    username TEXT NOT NULL,
     full_name TEXT NOT NULL,
     language TEXT NOT NULL DEFAULT 'vi' CHECK(language IN ('vi', 'en')),
+    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin', 'user')),
     balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
     total_topup INTEGER NOT NULL DEFAULT 0,
     total_spent INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     description TEXT NOT NULL,
     price INTEGER NOT NULL CHECK(price > 0),
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    product_type TEXT NOT NULL DEFAULT 'default'
 );
 CREATE TABLE IF NOT EXISTS telegram_ui_pages (
     user_id INTEGER NOT NULL REFERENCES users(user_id),
@@ -97,6 +102,7 @@ INVENTORY_CREATE_SQL = """
     CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_id INTEGER NOT NULL REFERENCES products(id),
+        product_type TEXT NOT NULL DEFAULT 'default',
         username TEXT NOT NULL DEFAULT '',
         password TEXT NOT NULL DEFAULT '',
         two_fa TEXT NOT NULL DEFAULT '',

@@ -335,15 +335,30 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_multi_message_page_is_removed_together_on_next_navigation(self):
         for index in range(21):
             await self.db.add_product(f'Product {index}', '', 100)
-        await self.message('/products', uid=999)
+        await self.message('/products_admin', uid=999)
         pages = await self.db.ui_pages(999)
         self.assertEqual(len(pages), 2)
-        await self.message('/admin', uid=999)
+        self.assertIn('Tên sản phẩm', self.last_text())
+        self.assertIn('Product Type', self.last_text())
+        self.assertIn('Trạng thái', self.last_text())
+        await self.message('/admin_admin', uid=999)
         deleted = [
             call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
         ]
         self.assertTrue(set(pages) <= set(deleted))
         self.assertEqual(len(await self.db.ui_pages(999)), 1)
+
+    async def test_admin_can_create_product_with_compact_format_syntax(self):
+        await self.message(
+            '/addproduct_admin Outlook Trusted Graph API|Email|Password|RefreshToken|'
+            'ClientId|EmailRecovery|150|email_outlook_graph',
+            uid=999,
+        )
+        product = (await self.db.products(False))[0]
+        self.assertEqual(product['name'], 'Outlook Trusted Graph API')
+        self.assertEqual(product['price'], 150)
+        self.assertEqual(product['format'], 'Email|Password|RefreshToken|ClientId|EmailRecovery')
+        self.assertEqual(product['product_type'], 'email_outlook_graph')
 
     async def test_command_menus_follow_admin_ids_and_sync_once_per_chat(self):
         await self.message('/start')
@@ -358,14 +373,21 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('admin', user_commands)
         self.assertNotIn('id', user_commands)
         self.assertEqual(user_commands & admin_commands, {'language'})
-        self.assertTrue({'admin', 'import', 'approve', 'paymentissues'} <= admin_commands)
+        self.assertTrue(
+            {'admin_admin', 'import_admin', 'approve_admin', 'paymentissues_admin'}
+            <= admin_commands
+        )
 
     async def test_user_cannot_run_admin_commands_manually(self):
-        await self.message('/admin')
-        self.assertIn('Chức năng chỉ dành cho quản trị viên.', self.last_text())
-        await self.message('/addproduct Test|Description|100')
-        self.assertIn('Chức năng chỉ dành cho quản trị viên.', self.last_text())
+        await self.message('/admin_admin')
+        self.assertIn('Lệnh không tồn tại.', self.last_text())
+        await self.message('/addproduct_admin Test|Description|100')
+        self.assertIn('Lệnh không tồn tại.', self.last_text())
         self.assertEqual(await self.db.products(False), [])
+
+    async def test_unknown_command_reports_that_it_does_not_exist(self):
+        await self.message('/command-that-does-not-exist')
+        self.assertIn('Lệnh không tồn tại.', self.last_text())
 
     async def test_language_picker_defaults_to_vietnamese_and_matches_layout(self):
         await self.message('/start')
@@ -409,11 +431,11 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.callback('language:en', uid=999)
         menus = [call for call in self.session.calls if isinstance(call, SetMyCommands)]
         commands = {command.command: command.description for command in menus[-1].commands}
-        self.assertEqual(commands['admin'], 'Administration Guide')
+        self.assertEqual(commands['admin_admin'], 'Administration Guide')
         self.assertIn('language', commands)
         self.assertNotIn('buy', commands)
         self.assertNotIn('balance', commands)
-        await self.message('/admin', uid=999)
+        await self.message('/admin_admin', uid=999)
         self.assertIn('Shop Administration', self.last_text())
 
     async def test_language_picker_clears_input_and_rejects_unsupported_language(self):
@@ -462,13 +484,13 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.message('/topup')
         self.assertIn('Add Funds To Wallet', self.last_text())
         self.assertIn(support, self.last_text())
-        await self.message('/admin')
-        self.assertIn('administrators only', self.last_text())
+        await self.message('/admin_admin')
+        self.assertIn('command does not exist', self.last_text())
 
     async def test_manual_topup_notification_uses_recipient_language(self):
         await self.callback('language:en')
         topup = await self.db.create_topup(1, 10000)
-        await self.message(f'/approve {topup["id"]}', uid=999)
+        await self.message(f'/approve_admin {topup["id"]}', uid=999)
         notices = [call for call in self.session.calls if isinstance(call, SendMessage)]
         self.assertEqual(notices[-1].chat_id, 1)
         self.assertIn('Topup ', notices[-1].text)
@@ -478,7 +500,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
     async def test_txt_import_uses_product_format_and_skips_duplicates(self):
         fmt = 'Email|Password|RefreshToken|ClientId|EmailRecovery|PasswordRecovery'
         pid = await self.db.add_product('Hotmail', '', 150, format=fmt)
-        await self.message(f'/import {pid}', uid=999)
+        await self.message(f'/import_admin {pid}', uid=999)
         self.assertIn(fmt, self.last_text())
         self.assertIn('TXT', self.last_text())
         raw = (
@@ -500,7 +522,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_txt_import_is_atomic_and_only_txt_attachments_are_accepted(self):
         pid = await self.db.add_product('Mail', '', 150, format='Email|Password')
-        await self.message(f'/import {pid}', uid=999)
+        await self.message(f'/import_admin {pid}', uid=999)
         download = await self.upload(b'mail@example.com|pw\n', name='inventory.dat')
         download.assert_not_called()
         self.assertIn('.txt', self.last_text())
@@ -512,7 +534,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_import_rejects_product_format_changed_after_prompt(self):
         pid = await self.db.add_product('Mail', '', 150, format='Email|Password')
-        await self.message(f'/import {pid}', uid=999)
+        await self.message(f'/import_admin {pid}', uid=999)
         await self.db.set_product(pid, format='Username|Password')
         download = await self.upload(b'mail@example.com|pw\n')
         download.assert_not_called()
@@ -731,12 +753,12 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         topups = await self.db.topups(1)
         self.assertEqual(len(topups), 1)
         topup_id = topups[0]['id']
-        await self.message(f'/approve {topup_id}', uid=1)
+        await self.message(f'/approve_admin {topup_id}', uid=1)
         self.assertEqual((await self.db.user(1))['balance'], 0)
-        self.assertIn('quản trị viên', self.last_text())
-        await self.message(f'/approve {topup_id}', uid=999)
+        self.assertIn('Lệnh không tồn tại.', self.last_text())
+        await self.message(f'/approve_admin {topup_id}', uid=999)
         self.assertEqual((await self.db.user(1))['balance'], 30000)
-        await self.message(f'/approve {topup_id}', uid=999)
+        await self.message(f'/approve_admin {topup_id}', uid=999)
         self.assertEqual((await self.db.user(1))['balance'], 30000)
 
     @patch(

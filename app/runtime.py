@@ -11,7 +11,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import LinkPreviewOptions
 
 from app.api.application import create_app
-from app.config import load_config
+from app.config import load_config, persisted_settings
 from app.i18n import tr, using_language
 from app.storage.database import Database
 from app.telegram.commands import setup_commands
@@ -23,9 +23,6 @@ log = logging.getLogger(__name__)
 
 async def start_services(bot: Bot, shop: Shop):
     dispatcher = shop.dispatcher()
-    if not shop.cfg.api_enabled:
-        await dispatcher.start_polling(bot, close_bot_session=False)
-        return
 
     async def notify_topup(user_id: int, amount: int, reference: str):
         user = await shop.db.user(user_id)
@@ -44,8 +41,8 @@ async def start_services(bot: Bot, shop: Shop):
     server = uvicorn.Server(
         uvicorn.Config(
             create_app(shop.cfg, shop.db, notify_topup=notify_topup),
-            host=shop.cfg.api_host,
-            port=shop.cfg.api_port,
+            host=shop.cfg.api_bind_host,
+            port=shop.cfg.api_bind_port,
             access_log=False,
             log_level='info',
         )
@@ -58,7 +55,7 @@ async def start_services(bot: Bot, shop: Shop):
                 await api_task
                 raise RuntimeError('API failed to start')
             await asyncio.sleep(0.05)
-        log.info('API ready on %s:%s', shop.cfg.api_host, shop.cfg.api_port)
+        log.info('API ready at %s', shop.cfg.api_base_url)
         polling_task = asyncio.create_task(
             dispatcher.start_polling(
                 bot,
@@ -86,7 +83,7 @@ async def start_services(bot: Bot, shop: Shop):
 
 async def main():
     cfg = load_config()
-    db = Database(cfg.db_path)
+    db = Database(cfg.db_path, cfg.admin_ids, persisted_settings(cfg))
     await db.init()
     shop = Shop(cfg, db)
     async with Bot(
@@ -118,4 +115,4 @@ def run_bot():
 
 def run_api():
     cfg = load_config()
-    uvicorn.run(create_app(cfg), host=cfg.api_host, port=cfg.api_port, access_log=False)
+    uvicorn.run(create_app(cfg), host=cfg.api_bind_host, port=cfg.api_bind_port, access_log=False)

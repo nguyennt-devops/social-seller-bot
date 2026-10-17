@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from app.config import Config
 from app.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
+from app.inventory.txt import parse_inventory
 from app.storage.database import Database
 
 
@@ -70,6 +72,8 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('order_code', str(schema))
         self.assertIn('order_id', schema['components']['schemas']['OrderResponse']['properties'])
         for path, operations in schema['paths'].items():
+            if path.startswith('/api/admin/'):
+                continue
             self.assertEqual(set(operations), {'get'})
             self.assertNotIn('/public', path)
         self.assertEqual(schema['components']['securitySchemes']['APIKeyQuery']['in'], 'query')
@@ -78,6 +82,23 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             set(INVENTORY_FIELDS),
         )
         self.assertEqual((await self.client.get('/docs')).status_code, 200)
+
+    async def test_production_uses_one_public_url_and_rejects_other_hosts(self):
+        cfg = replace(self.cfg, app_env='production', api_base_url='https://api.example.com')
+        app = create_app(cfg, self.db)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=cfg.api_base_url
+        ) as client:
+            self.assertEqual((await client.get('/health')).status_code, 200)
+            schema = (await client.get('/openapi.json')).json()
+            self.assertEqual(schema['servers'], [{'url': cfg.api_base_url}])
+            response = await client.get('/api/balance', params=self.params())
+            self.assertEqual(response.json(), {'balance': 20000})
+            for host in ('meteor.pikamc.vn:25010', '127.0.0.1:25010', 'unrelated.example.com'):
+                with self.subTest(host=host):
+                    self.assertEqual(
+                        (await client.get('/health', headers={'Host': host})).status_code, 400
+                    )
 
     async def test_stock_query_checks_one_product_without_exposing_accounts(self):
         response = await self.client.get(
@@ -138,7 +159,10 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(body['items']), 111)
         self.assertNotIn(other, {item['id'] for item in body['items']})
         self.assertEqual(body['items'][0]['stock'], 5)
-        self.assertEqual(set(body['items'][0]), {'id', 'name', 'price', 'stock', 'format'})
+        self.assertEqual(
+            set(body['items'][0]), {'id', 'name', 'price', 'stock', 'format', 'product_type'}
+        )
+        self.assertEqual(body['items'][0]['product_type'], 'default')
         self.assertEqual(body['items'][0]['format'], DEFAULT_PRODUCT_FORMAT)
         self.assertNotIn('secret,pass', response.text)
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
@@ -210,6 +234,60 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.db.product(self.pid))['stock'], 3)
         schema = (await self.client.get('/openapi.json')).json()
         self.assertNotIn('idempotency', str(schema).lower())
+
+    async def test_email_product_response_contains_only_graph_fields(self):
+        product_format = 'Email|EmailPassword|RefreshToken|ClientId|EmailRecovery'
+        product_id = await self.db.add_product(
+            'Hotmail Graph',
+            'Email Graph accounts',
+            120,
+            format=product_format,
+            product_type='email-hotmail-graph',
+        )
+        imported = parse_inventory(
+            b'mail@example.com|mail-password|refresh-token|client-id|recovery@example.com',
+            product_format,
+        )
+        await self.db.add_inventory(product_id, imported)
+        response = await self.client.get(
+            '/api/buy',
+            params={**self.params(), 'product_id': product_id, 'quantity': 1},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()['accounts'][0],
+            {
+                'email': 'mail@example.com',
+                'email_password': 'mail-password',
+                'refresh_token': 'refresh-token',
+                'client_id': 'client-id',
+                'email_recovery': 'recovery@example.com',
+                'recovery_password': None,
+            },
+        )
+        await self.db.set_product(product_id, product_type='default')
+        await self.db.init()
+        repeated = await self.client.get(
+            '/api/order', params={**self.params(), 'order_id': response.json()['order_id']}
+        )
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(repeated.json(), response.json())
+
+    async def test_mixed_inventory_types_select_fields_for_each_account(self):
+        product_id = await self.db.add_product('Mixed stock', '', 120)
+        await self.db.add_inventory(product_id, [self.accounts[0]])
+        await self.db.set_product(product_id, product_type='EMAIL-hotmail-graph')
+        await self.db.add_inventory(product_id, [self.accounts[1]])
+        response = await self.client.get(
+            '/api/buy', params={**self.params(), 'product_id': product_id, 'quantity': 2}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()['accounts'][0]), set(INVENTORY_FIELDS))
+        self.assertEqual(
+            set(response.json()['accounts'][1]),
+            {'email', 'email_password', 'refresh_token', 'client_id',
+             'email_recovery', 'recovery_password'},
+        )
 
     async def test_failures_do_not_charge_or_reserve_stock(self):
         response = await self.buy(quantity=6)

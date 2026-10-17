@@ -74,6 +74,32 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((await self.db.product(self.product_id))['stock'], 1)
 
+    async def test_product_type_is_stored_on_product_and_copied_to_inventory(self):
+        product_id = await self.db.add_product('Typed Mail', '', 120, product_type='hotmail')
+        await self.db.add_inventory(product_id, [InventoryAccount(email='typed@example.com')])
+        product = await self.db.product(product_id)
+        self.assertEqual(product['product_type'], 'hotmail')
+        async with self.db.connect() as conn:
+            row = await (
+                await conn.execute(
+                    'SELECT product_type FROM inventory WHERE product_id=?', (product_id,)
+                )
+            ).fetchone()
+        self.assertEqual(row['product_type'], 'hotmail')
+        await self.db.set_product(product_id, product_type='hotmail-graph')
+        updated = await self.db.product(product_id)
+        self.assertEqual(updated['product_type'], 'hotmail-graph')
+        # Existing inventory keeps its snapshot; newly imported inventory uses the new type.
+        await self.db.add_inventory(product_id, [InventoryAccount(email='typed2@example.com')])
+        async with self.db.connect() as conn:
+            rows = await (
+                await conn.execute(
+                    'SELECT product_type FROM inventory WHERE product_id=? ORDER BY id',
+                    (product_id,),
+                )
+            ).fetchall()
+        self.assertEqual([row['product_type'] for row in rows], ['hotmail', 'hotmail-graph'])
+
     async def test_concurrent_confirmation_is_idempotent(self):
         await self.fund()
         await self.stock()
@@ -242,9 +268,11 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.db.user(1))['balance'], 19880)
         async with self.db.connect() as conn:
             archive = await (
-                await conn.execute('SELECT * FROM inventory_legacy_v1 WHERE id=7')
+                await conn.execute(
+                    "SELECT name FROM sqlite_master WHERE name='inventory_legacy_v1'"
+                )
             ).fetchone()
-            self.assertEqual(archive['extra'], 'opaque-extra')
+            self.assertIsNone(archive)
             current = await (await conn.execute('SELECT id FROM inventory ORDER BY id')).fetchall()
             self.assertEqual([r['id'] for r in current], [7, 8])
             self.assertEqual(await (await conn.execute('PRAGMA foreign_key_check')).fetchall(), [])
