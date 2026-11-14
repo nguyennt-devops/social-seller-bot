@@ -19,6 +19,9 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
     guard = PrivateShopMiddleware(shop.context)
     router.message.outer_middleware(guard)
     router.callback_query.outer_middleware(guard)
+    router.message.register(shop.admin.admin_key, Command('admin'))
+    router.message.register(shop.admin.redirect, F.from_user.id.in_(shop.cfg.admin_ids))
+    router.callback_query.register(shop.admin.redirect, F.from_user.id.in_(shop.cfg.admin_ids))
     router.message.register(shop.accounts.home, CommandStart())
     for handler, commands in (
         (shop.catalog.catalog, ('menu', 'buy', 'mua')),
@@ -30,18 +33,8 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
         (shop.navigation.cancel, ('cancel',)),
         (shop.navigation.language_menu, ('language',)),
         (shop.navigation.whoami, ('id',)),
-        (shop.admin.admin_help, ('admin',)),
-        (shop.admin.add_product, ('addproduct',)),
-        (shop.admin.admin_products, ('products', 'stock')),
-        (shop.admin.edit_product, ('price', 'active')),
-        (shop.admin.set_format, ('format',)),
-        (shop.admin.import_start, ('import',)),
-        (shop.admin.pending, ('pending',)),
-        (shop.admin.process_topup, ('approve', 'reject')),
-        (shop.admin.payment_issues, ('paymentissues',)),
     ):
         router.message.register(handler, Command(*commands))
-    router.message.register(shop.admin.import_file, ShopStates.inventory, F.document)
     router.message.register(shop.orders.quantity, ShopStates.quantity, F.text)
     router.message.register(shop.payments.topup_amount, ShopStates.topup_amount, F.text)
     for handler, pattern in (
@@ -72,4 +65,6 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
     dispatcher.update.outer_middleware(OrderAdmissionMiddleware(shop.context))
     dispatcher.update.outer_middleware(dispatcher.fsm)
     dispatcher.include_router(router)
+    dispatcher.startup.register(shop.admin.expiry.start)
+    dispatcher.shutdown.register(shop.admin.expiry.stop)
     return dispatcher

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.api.admin import ASSETS, DecisionNotifier, create_admin_router
 from app.api.guide import API_DESCRIPTION
 from app.api.public import create_public_router
 from app.api.schemas import ErrorResponse
@@ -16,7 +20,10 @@ from app.storage.database import Database
 
 
 def create_app(
-    cfg: Config, db: Database | None = None, notify_topup: TopupNotifier | None = None
+    cfg: Config,
+    db: Database | None = None,
+    notify_topup: TopupNotifier | None = None,
+    notify_topup_decision: DecisionNotifier | None = None,
 ) -> FastAPI:
     database = db if db is not None else Database(cfg.db_path)
 
@@ -30,6 +37,7 @@ def create_app(
         version='1.0.0',
         lifespan=lifespan,
         description=API_DESCRIPTION,
+        servers=[{'url': cfg.api_base_url}] if cfg.is_production else None,
         openapi_tags=[
             {'name': name} for name in ('1. Số dư', '2. Sản phẩm', '3. Mua hàng', '4. Đơn đã mua')
         ],
@@ -39,6 +47,13 @@ def create_app(
             422: {'model': ErrorResponse, 'description': 'Thông tin chưa đúng.'},
         },
     )
+
+    if cfg.is_production:
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=[urlsplit(cfg.api_base_url).hostname],
+            www_redirect=False,
+        )
 
     @app.middleware('http')
     async def no_cache(request: Request, call_next):
@@ -89,4 +104,6 @@ def create_app(
     database.max_order_bytes = cfg.order_max_export_mb * 1024 * 1024
     app.include_router(create_public_router(database, cfg))
     app.include_router(create_webhook_router(cfg, database, notify_topup))
+    app.include_router(create_admin_router(cfg, database, notify_topup_decision))
+    app.mount('/admin/assets', StaticFiles(directory=ASSETS / 'assets', check_dir=False))
     return app

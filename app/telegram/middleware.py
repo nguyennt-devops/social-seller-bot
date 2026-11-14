@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from app.errors import ShopError
 from app.i18n import current_language, tr, translate_error
+from app.telegram.callbacks import answer_callback
 from app.telegram.commands import sync_chat_commands
 from app.telegram.context import BotContext
 from app.telegram.pages import PageSession, current_pages, send_page
@@ -42,10 +43,11 @@ class PrivateShopMiddleware(BaseMiddleware):
         message = event.message if isinstance(event, CallbackQuery) else event
         if not isinstance(message, Message) or message.chat.type != 'private':
             if isinstance(event, CallbackQuery):
-                await event.answer(tr('Vui lòng mở chat riêng với bot.'), show_alert=True)
+                await answer_callback(event, tr('Vui lòng mở chat riêng với bot.'), show_alert=True)
             return
         if isinstance(event, CallbackQuery):
-            await event.answer()
+            if not await answer_callback(event):
+                return
         user = event.from_user
         if not user or user.is_bot:
             return

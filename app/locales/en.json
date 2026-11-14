@@ -1,4 +1,5 @@
 {
+  "Dùng: /addproduct Tên|Mô tả|Giá_VND|ProductType": "Usage: /addproduct Name|Description|Price_VND|ProductType",
   "Mỗi lượt mua qua bot tối đa 20.000 tài khoản.": "You can buy at most 20,000 accounts per purchase in the bot.",
   "Bạn đang có đơn hàng được xử lý. Vui lòng đợi hoàn tất.": "Your order is still being processed. Please wait until it finishes.",
   "Hệ thống đang xử lý đơn hàng khác. Vui lòng thử lại sau.": "The system is processing another order. Please try again shortly.",
@@ -14,7 +15,6 @@
   "Chưa có tài khoản ví. Vui lòng dùng /start rồi thử lại.": "No wallet found. Please use /start and try again.",
   "💰 <b>Số Dư Của Bạn</b>\n\nHiện có: <b>{p0}</b>\nTổng đã nạp: {p1}\nTổng đã mua: {p2}\n\nGõ /topup để nạp thêm tiền.": "💰 <b>Your Balance</b>\n\nAvailable: <b>{p0}</b>\nTotal added: {p1}\nTotal spent: {p2}\n\nUse /topup to add funds.",
   "Chức năng chỉ dành cho quản trị viên.": "This feature is for administrators only.",
-  "<b>Quản Trị Cửa Hàng</b>\n\n/addproduct Tên|Mô tả|Giá_VND\n/products — sản phẩm và tồn kho\n/import ID — nhập TXT\n/format ID Email|Password|... — định dạng TXT\n/price ID GIÁ — đổi giá\n/active ID 0 hoặc 1 — ẩn/hiện\n/pending — yêu cầu nạp chờ duyệt\n/approve ID — cộng ví sau đối soát\n/reject ID — từ chối\n/paymentissues — giao dịch Pay2S cần kiểm tra\n/cancel — hủy nhập liệu": "<b>Shop Administration</b>\n\n/addproduct Name|Description|Price_VND\n/products — products and stock\n/import ID — import TXT\n/format ID Email|Password|... — TXT format\n/price ID PRICE — change price\n/active ID 0 or 1 — hide/show\n/pending — pending topups\n/approve ID — credit wallet after verification\n/reject ID — reject\n/paymentissues — Pay2S transactions needing review\n/cancel — cancel input",
   "Dùng: /addproduct Tên|Mô tả|Giá_VND": "Usage: /addproduct Name|Description|Price_VND",
   "✅ Đã tạo sản phẩm #{p0}. Nạp kho: /import {p1}": "✅ Product #{p0} created. Import stock: /import {p1}",
   "Chưa có sản phẩm. Dùng /addproduct để tạo.": "No products yet. Use /addproduct to create one.",
@@ -143,6 +143,10 @@
   "Xem Key Mua Hàng": "View Your API Key",
   "Cách Mua Hàng Qua API": "Learn How To Buy Via API",
   "Hướng Dẫn Quản Trị": "Administration Guide",
+  "Lấy Key Quản Trị Web": "Get Web Admin Key",
+  "Quản trị bot trên web. Gửi /admin để lấy API key đăng nhập.": "Manage the bot on the web. Send /admin to get your login API key.",
+  "<b>Bot Manager</b>\n\nWeb: {p0}\n\nAPI key admin:\n<code>{p1}</code>\n\nTin nhắn này tự xóa sau 60 giây. Sao chép key trước khi tin nhắn biến mất.": "<b>Bot Manager</b>\n\nWeb: {p0}\n\nAdmin API key:\n<code>{p1}</code>\n\nThis message is automatically deleted after 60 seconds. Copy the key before the message disappears.",
+  "Mở Trang Quản Trị Web": "Open Web Administration",
   "Thêm Sản Phẩm": "Add Product",
   "Quản Lý Sản Phẩm Và Tồn Kho": "Manage Products And Stock",
   "Nhập Kho Từ File TXT": "Import Stock From TXT",
@@ -191,5 +195,7 @@
   "Format cần từ 1 đến 9 trường, cách nhau bằng dấu |.": "The format must have 1–9 fields, separated by |.",
   "Format có tên trường không hợp lệ. Ví dụ: Email|Password|RefreshToken|ClientId.": "The format contains an invalid field name. Example: Email|Password|RefreshToken|ClientId.",
   "Format không được lặp tên trường.": "The format must not contain duplicate field names.",
-  "Dòng {p0}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.": "Line {p0}: TXT export data must not contain | or line breaks."
+  "Dòng {p0}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.": "Line {p0}: TXT export data must not contain | or line breaks.",
+  "??t Product Type": "Set Product Type",
+  "<b>Quản Trị Cửa Hàng</b>\n\n/addproduct Tên|Mô tả|Giá_VND|ProductType\n/webadmin — mở trang quản trị web\n/products — sản phẩm và tồn kho\n/import ID — nhập TXT\n/format ID Email|Password|... — định dạng TXT\n/type ID ProductType — loại sản phẩm\n/price ID GIÁ — đổi giá\n/active ID 0 hoặc 1 — ẩn/hiện\n/pending — yêu cầu nạp chờ duyệt\n/approve ID — cộng ví sau đối soát\n/reject ID — từ chối\n/paymentissues — giao dịch Pay2S cần kiểm tra\n/cancel — hủy nhập liệu": "<b>Shop Administration</b>\n\n/addproduct Name|Description|Price_VND|ProductType\n/webadmin — open web administration\n/products — products and stock\n/import ID — import TXT\n/format ID Email|Password|... — TXT format\n/type ID ProductType — product type\n/price ID PRICE — change price\n/active ID 0 or 1 — hide/show\n/pending — pending topups\n/approve ID — credit wallet after verification\n/reject ID — reject\n/paymentissues — Pay2S transactions needing review\n/cancel — cancel input"
 }

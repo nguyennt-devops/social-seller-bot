@@ -32,6 +32,8 @@ from app.inventory.models import InventoryAccount
 from app.payments.qr import PaymentQRError
 from app.storage.database import Database
 from app.telegram.shop import Shop
+from app.telegram.commands import setup_commands
+from app.telegram.expiry import MessageExpiry
 from app.telegram.states import ShopStates
 
 NOW = datetime.now(timezone.utc)
@@ -48,6 +50,7 @@ class FakeTelegramSession(BaseSession):
         self.last_message_id = 0
         self.fail_next_document = False
         self.fail_next_delete = None
+        self.fail_next_callback = None
         self.document_started = None
         self.release_document = None
 
@@ -60,6 +63,10 @@ class FakeTelegramSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
+        if isinstance(method, AnswerCallbackQuery) and self.fail_next_callback:
+            reason = self.fail_next_callback
+            self.fail_next_callback = None
+            raise TelegramBadRequest(method=method, message=reason)
         if isinstance(method, DeleteMessage) and self.fail_next_delete:
             reason = self.fail_next_delete
             self.fail_next_delete = None
@@ -122,6 +129,15 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.dp.storage.close()
         await self.bot.session.close()
         self.temp.cleanup()
+
+    async def admin_request(self, method, path, **options):
+        await self.db.ensure_user(999, 'admin', 'Administrator')
+        key = await self.db.get_or_create_api_key(999)
+        headers = {'Authorization': 'Bearer ' + key, **options.pop('headers', {})}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(create_app(self.cfg, self.db)), base_url='http://test'
+        ) as client:
+            return await client.request(method, path, headers=headers, **options)
 
     def user(self, uid):
         return User(id=uid, is_bot=False, first_name='Khách <A>', username=f'user{uid}')
@@ -187,6 +203,48 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             for method in reversed(self.session.calls)
             if isinstance(method, (SendMessage, EditMessageText))
         )
+
+    async def test_expired_callback_is_skipped_and_next_command_still_works(self):
+        self.session.fail_next_callback = 'query is too old and response timeout expired or query ID is invalid'
+        await self.callback('menu:home')
+        self.assertIsNone(await self.db.user(1))
+        self.assertEqual(self.session.messages, [])
+        await self.message('/start')
+        self.assertTrue(self.session.messages)
+
+    async def test_expired_group_callback_does_not_raise_or_create_user(self):
+        source = Message(message_id=1, date=NOW, chat=Chat(id=-10, type='group'), text='Menu')
+        self.session.fail_next_callback = 'query ID is invalid'
+        await self.callback('menu:home', source=source)
+        self.assertIsNone(await self.db.user(1))
+        self.assertEqual(self.session.messages, [])
+
+    async def test_expired_checkout_never_debits_or_delivers_and_valid_retry_works(self):
+        await self.message('/start')
+        topup = await self.db.create_topup(1, 10000)
+        await self.db.process_topup(topup['id'], 999, True)
+        pid = await self.db.add_product('Mail', '', 100, format='Email')
+        await self.db.add_inventory(pid, [InventoryAccount(email='test@example.com')])
+        quote = await self.db.create_quote(1, pid, 1)
+        self.session.fail_next_callback = 'query is too old and response timeout expired'
+        await self.callback('checkout:' + quote['token'])
+        self.assertEqual((await self.db.user(1))['balance'], 10000)
+        self.assertEqual((await self.db.product(pid))['stock'], 1)
+        self.assertEqual(await self.db.history(1), [])
+        self.assertFalse(any(isinstance(call, SendDocument) for call in self.session.calls))
+        await self.callback('checkout:' + quote['token'])
+        self.assertEqual((await self.db.user(1))['balance'], 9900)
+        self.assertEqual(len(await self.db.history(1)), 1)
+
+    async def test_expired_busy_alert_does_not_interrupt_the_active_order(self):
+        await self.message('/start')
+        async with self.shop.context.orders.operation(1):
+            self.session.fail_next_callback = 'query ID is invalid'
+            await self.callback('checkout:' + 'a' * 24)
+            async with self.db.connect() as conn:
+                count = await (await conn.execute('SELECT COUNT(*) FROM order_processing')).fetchone()
+                self.assertEqual(count[0], 1)
+        self.assertEqual(await self.db.history(1), [])
 
     async def test_new_page_deletes_previous_menu_before_sending(self):
         await self.message('/start')
@@ -332,18 +390,31 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIn(photo.message_id, deleted)
 
-    async def test_admin_multi_message_page_is_removed_together_on_next_navigation(self):
-        for index in range(21):
-            await self.db.add_product(f'Product {index}', '', 100)
-        await self.message('/products', uid=999)
-        pages = await self.db.ui_pages(999)
-        self.assertEqual(len(pages), 2)
+    async def test_admin_key_page_is_removed_on_next_navigation(self):
         await self.message('/admin', uid=999)
+        pages = await self.db.ui_pages(999)
+        self.assertEqual(len(pages), 1)
+        await self.message('/products', uid=999)
         deleted = [
             call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
         ]
         self.assertTrue(set(pages) <= set(deleted))
-        self.assertEqual(len(await self.db.ui_pages(999)), 1)
+        self.assertNotIn('sk_', self.last_text())
+
+    async def test_admin_returns_key_only_to_admin_in_private_chat(self):
+        await self.message('/admin', uid=1)
+        self.assertNotIn('sk_', self.last_text())
+        await self.message('/admin', uid=999)
+        key = await self.db.get_or_create_api_key(999)
+        self.assertIn(key, self.last_text())
+        self.assertIn('/admin', self.last_text())
+        self.assertIn('60', self.last_text())
+        self.assertTrue(self.session.calls[-1].protect_content)
+        count = len(self.session.messages)
+        await self.message('/admin', uid=999, chat_type='group')
+        self.assertEqual(len(self.session.messages), count)
+        await self.message('/webadmin', uid=999)
+        self.assertNotIn(key, self.last_text())
 
     async def test_command_menus_follow_admin_ids_and_sync_once_per_chat(self):
         await self.message('/start')
@@ -357,14 +428,14 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         admin_commands = {command.command for command in menus[1].commands}
         self.assertNotIn('admin', user_commands)
         self.assertNotIn('id', user_commands)
-        self.assertEqual(user_commands & admin_commands, {'language'})
-        self.assertTrue({'admin', 'import', 'approve', 'paymentissues'} <= admin_commands)
+        self.assertEqual(user_commands & admin_commands, set())
+        self.assertEqual(admin_commands, {'admin'})
 
     async def test_user_cannot_run_admin_commands_manually(self):
         await self.message('/admin')
         self.assertIn('Chức năng chỉ dành cho quản trị viên.', self.last_text())
         await self.message('/addproduct Test|Description|100')
-        self.assertIn('Chức năng chỉ dành cho quản trị viên.', self.last_text())
+        self.assertNotIn('sk_', self.last_text())
         self.assertEqual(await self.db.products(False), [])
 
     async def test_language_picker_defaults_to_vietnamese_and_matches_layout(self):
@@ -404,17 +475,14 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.message('/balance')
         self.assertIn('Số Dư Của Bạn', self.last_text())
 
-    async def test_admin_language_menu_keeps_only_admin_commands(self):
-        await self.message('/language', uid=999)
-        await self.callback('language:en', uid=999)
+    async def test_admin_has_one_command_in_both_languages(self):
+        await self.message('/admin', uid=999)
+        await self.db.set_language(999, 'en')
+        await self.message('/admin', uid=999)
         menus = [call for call in self.session.calls if isinstance(call, SetMyCommands)]
         commands = {command.command: command.description for command in menus[-1].commands}
-        self.assertEqual(commands['admin'], 'Administration Guide')
-        self.assertIn('language', commands)
-        self.assertNotIn('buy', commands)
-        self.assertNotIn('balance', commands)
-        await self.message('/admin', uid=999)
-        self.assertIn('Shop Administration', self.last_text())
+        self.assertEqual(commands, {'admin': 'Get Web Admin Key'})
+        self.assertIn('automatically deleted after 60 seconds', self.last_text())
 
     async def test_language_picker_clears_input_and_rejects_unsupported_language(self):
         pid = await self.db.add_product('Mail', '', 100)
@@ -465,28 +533,28 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.message('/admin')
         self.assertIn('administrators only', self.last_text())
 
-    async def test_manual_topup_notification_uses_recipient_language(self):
-        await self.callback('language:en')
+    async def test_manual_topup_is_processed_only_through_web(self):
+        await self.message('/start')
         topup = await self.db.create_topup(1, 10000)
         await self.message(f'/approve {topup["id"]}', uid=999)
-        notices = [call for call in self.session.calls if isinstance(call, SendMessage)]
-        self.assertEqual(notices[-1].chat_id, 1)
-        self.assertIn('Topup ', notices[-1].text)
-        self.assertIn('has been credited', notices[-1].text)
-        self.assertIn('Yêu cầu #', notices[-2].text)
+        self.assertEqual((await self.db.user(1))['balance'], 0)
+        response = await self.admin_request(
+            'POST', f'/api/admin/topups/{topup["id"]}/decision', json={'approve': True}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((await self.db.user(1))['balance'], 10000)
 
-    async def test_txt_import_uses_product_format_and_skips_duplicates(self):
+    async def test_web_txt_import_uses_product_format_and_skips_duplicates(self):
         fmt = 'Email|Password|RefreshToken|ClientId|EmailRecovery|PasswordRecovery'
         pid = await self.db.add_product('Hotmail', '', 150, format=fmt)
-        await self.message(f'/import {pid}', uid=999)
-        self.assertIn(fmt, self.last_text())
-        self.assertIn('TXT', self.last_text())
-        raw = (
-            b'mail@example.com| pw |refresh|client|recovery@example.com|\n'
-            b'MAIL@example.com|duplicate|refresh|client|recovery@example.com|\n'
+        raw = b'mail@example.com| pw |refresh|client|recovery@example.com|\nMAIL@example.com|duplicate|refresh|client|recovery@example.com|\n'
+        response = await self.admin_request(
+            'POST',
+            f'/api/admin/products/{pid}/inventory',
+            content=raw,
+            headers={'X-Product-Format': fmt},
         )
-        await self.upload(raw, name='inventory.TXT')
-        self.assertIn('thêm 1, bỏ qua 1', self.last_text())
+        self.assertEqual(response.json(), {'added': 1, 'skipped': 1})
         async with self.db.connect() as conn:
             row = await (
                 await conn.execute('SELECT * FROM inventory WHERE product_id=?', (pid,))
@@ -494,29 +562,32 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row['email'], 'mail@example.com')
         self.assertEqual(row['password'], ' pw ')
         self.assertIsNone(row['recovery_password'])
-        self.assertEqual((await self.db.product(pid))['stock'], 1)
-        state = self.dp.fsm.get_context(bot=self.bot, chat_id=999, user_id=999)
-        self.assertIsNone(await state.get_state())
 
-    async def test_invalid_txt_import_is_atomic_and_only_txt_attachments_are_accepted(self):
+    async def test_telegram_attachments_cannot_import_stock(self):
         pid = await self.db.add_product('Mail', '', 150, format='Email|Password')
         await self.message(f'/import {pid}', uid=999)
-        download = await self.upload(b'mail@example.com|pw\n', name='inventory.dat')
-        download.assert_not_called()
-        self.assertIn('.txt', self.last_text())
-        await self.upload(b'mail@example.com|pw\nbroken-line\n')
-        self.assertIn('Dòng 2:', self.last_text())
-        self.assertEqual((await self.db.product(pid))['stock'], 0)
-        await self.upload(b'mail@example.com|pw\n')
-        self.assertEqual((await self.db.product(pid))['stock'], 1)
-
-    async def test_import_rejects_product_format_changed_after_prompt(self):
-        pid = await self.db.add_product('Mail', '', 150, format='Email|Password')
-        await self.message(f'/import {pid}', uid=999)
-        await self.db.set_product(pid, format='Username|Password')
         download = await self.upload(b'mail@example.com|pw\n')
         download.assert_not_called()
-        self.assertIn('Format sản phẩm đã thay đổi', self.last_text())
+        self.assertEqual((await self.db.product(pid))['stock'], 0)
+        response = await self.admin_request(
+            'POST',
+            f'/api/admin/products/{pid}/inventory',
+            content=b'mail@example.com|pw\nbroken-line\n',
+            headers={'X-Product-Format': 'Email|Password'},
+        )
+        self.assertGreaterEqual(response.status_code, 400)
+        self.assertEqual((await self.db.product(pid))['stock'], 0)
+
+    async def test_web_import_rejects_product_format_changed_after_prompt(self):
+        pid = await self.db.add_product('Mail', '', 150, format='Email|Password')
+        await self.db.set_product(pid, format='Username|Password')
+        response = await self.admin_request(
+            'POST',
+            f'/api/admin/products/{pid}/inventory',
+            content=b'mail@example.com|pw\n',
+            headers={'X-Product-Format': 'Email|Password'},
+        )
+        self.assertEqual(response.status_code, 409)
         self.assertEqual((await self.db.product(pid))['stock'], 0)
 
     async def test_start_and_callback_without_start(self):
@@ -733,8 +804,12 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         topup_id = topups[0]['id']
         await self.message(f'/approve {topup_id}', uid=1)
         self.assertEqual((await self.db.user(1))['balance'], 0)
-        self.assertIn('quản trị viên', self.last_text())
         await self.message(f'/approve {topup_id}', uid=999)
+        self.assertEqual((await self.db.user(1))['balance'], 0)
+        response = await self.admin_request(
+            'POST', f'/api/admin/topups/{topup_id}/decision', json={'approve': True}
+        )
+        self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.db.user(1))['balance'], 30000)
         await self.message(f'/approve {topup_id}', uid=999)
         self.assertEqual((await self.db.user(1))['balance'], 30000)
@@ -939,6 +1014,117 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             self.session.document_contents[document.document.filename].decode('utf-8').splitlines()
         )
         self.assertEqual(len(rows), 1001)
+
+    async def test_retired_admin_commands_and_old_buttons_cannot_manage_shop(self):
+        pid = await self.db.add_product('Mail', '', 100, format='Email|Password')
+        await self.db.ensure_user(1, '', 'Customer')
+        topup = await self.db.create_topup(1, 10000)
+        for command in (
+            '/addproduct New|Description|100',
+            '/products',
+            '/stock',
+            f'/import {pid}',
+            f'/format {pid} Username|Password',
+            f'/type {pid} changed',
+            f'/price {pid} 999',
+            f'/active {pid} 0',
+            '/pending',
+            f'/approve {topup["id"]}',
+            f'/reject {topup["id"]}',
+            '/paymentissues',
+            '/webadmin',
+            '/api',
+            '/apidocs',
+            '/language',
+            '/start',
+        ):
+            await self.message(command, uid=999)
+            self.assertIn('/admin', self.last_text())
+            self.assertNotIn('sk_', self.last_text())
+        for callback in ('menu:api', 'api:reset', 'language:en', 'checkout:' + 'a' * 24):
+            await self.callback(callback, uid=999)
+            self.assertNotIn('sk_', self.last_text())
+        product = await self.db.product(pid)
+        self.assertEqual(
+            (product['price'], product['active'], product['format'], product['product_type']),
+            (100, 1, 'Email|Password', 'default'),
+        )
+        self.assertEqual(len(await self.db.products(False, limit=-1)), 1)
+        self.assertEqual((await self.db.user(1))['balance'], 0)
+        self.assertEqual((await self.db.topups(user_id=1))[0]['status'], 'pending')
+
+    async def test_admin_key_is_deleted_at_60_seconds_without_another_update(self):
+        await self.message('/admin', uid=999)
+        key_message = self.session.messages[-1]
+        scheduled = await self.db.expiring_messages(2**40)
+        self.assertEqual(len(scheduled), 1)
+        self.assertEqual(scheduled[0]['message_id'], key_message.message_id)
+        deadline = scheduled[0]['delete_at']
+        import time
+
+        self.assertLessEqual(abs(deadline - int(time.time()) - 60), 1)
+        await self.shop.admin.expiry.delete_due(self.bot, deadline - 1)
+        self.assertIn(key_message.message_id, await self.db.ui_pages(999))
+        await self.shop.admin.expiry.delete_due(self.bot, deadline)
+        self.assertEqual(await self.db.ui_pages(999), [])
+        self.assertEqual(await self.db.expiring_messages(2**40), [])
+        self.assertTrue(
+            any(
+                isinstance(call, DeleteMessage) and call.message_id == key_message.message_id
+                for call in self.session.calls
+            )
+        )
+
+    async def test_admin_key_cleanup_survives_restart_and_already_deleted_message(self):
+        await self.message('/admin', uid=999)
+        restarted_db = Database(self.db.path)
+        await restarted_db.init()
+        expiry = MessageExpiry(restarted_db)
+        self.session.fail_next_delete = 'message to delete not found'
+        await expiry.delete_due(self.bot, 2**40)
+        self.assertEqual(await restarted_db.expiring_messages(2**40), [])
+
+    async def test_admin_key_cleanup_retries_telegram_failure(self):
+        await self.message('/admin', uid=999)
+        scheduled = (await self.db.expiring_messages(2**40))[0]
+        deadline = scheduled['delete_at']
+        self.session.fail_next_delete = 'offline'
+        await self.shop.admin.expiry.delete_due(self.bot, deadline)
+        pending = await self.db.expiring_messages(deadline + 5)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]['delete_at'], deadline + 5)
+        await self.shop.admin.expiry.delete_due(self.bot, deadline + 5)
+        self.assertEqual(await self.db.expiring_messages(2**40), [])
+
+    async def test_expiry_worker_follows_dispatcher_lifecycle(self):
+        await self.dp.emit_startup(bot=self.bot)
+        try:
+            self.assertIsNotNone(self.shop.admin.expiry.task)
+            self.assertFalse(self.shop.admin.expiry.task.done())
+        finally:
+            await self.dp.emit_shutdown(bot=self.bot)
+        self.assertIsNone(self.shop.admin.expiry.task)
+
+    async def test_startup_replaces_old_admin_command_menu(self):
+        await setup_commands(self.bot, self.cfg.admin_ids)
+        menus = [call for call in self.session.calls if isinstance(call, SetMyCommands)]
+        admin_menu = next(call for call in menus if getattr(call.scope, 'chat_id', None) == 999)
+        self.assertEqual([command.command for command in admin_menu.commands], ['admin'])
+
+    async def test_admin_key_is_deleted_immediately_when_scheduling_fails(self):
+        with patch.object(self.db, 'schedule_message_deletion', new_callable=AsyncMock) as schedule:
+            schedule.side_effect = RuntimeError('storage unavailable')
+            await self.message('/admin', uid=999)
+        key_message = next(
+            message for message in self.session.messages if 'sk_' in (message.text or '')
+        )
+        self.assertTrue(
+            any(
+                isinstance(call, DeleteMessage) and call.message_id == key_message.message_id
+                for call in self.session.calls
+            )
+        )
+        self.assertNotIn('sk_', self.last_text())
 
 
 if __name__ == '__main__':
