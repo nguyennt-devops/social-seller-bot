@@ -30,7 +30,7 @@ app/
       catalog.py               Danh sách và chi tiết sản phẩm
       orders.py                Mua hàng, giao TXT và lịch sử đơn
       payments.py              Tạo yêu cầu nạp, QR và lịch sử nạp
-      admin.py                 Sản phẩm, nhập kho và đối soát nạp tiền
+      admin.py                 /admin cấp key web, tin nhắn tự xóa sau 60 giây
       navigation.py            Điều hướng, trợ giúp và hủy thao tác
   inventory/
     models.py                  Chín trường dữ liệu của một tài khoản
@@ -67,6 +67,18 @@ examples/                      File nhập kho mẫu
 Chạy bot bằng `.\.venv\Scripts\python.exe -B bot.py`. Chạy API riêng bằng `.\.venv\Scripts\python.exe -B api.py`; không chạy hai API cùng port. Kiểm thử dùng database tạm, không chuyển tiền hay mua hàng trên database thật.
 
 ## Thêm hoặc sửa tính năng
+
+Với `APP_ENV=development` (mặc định), chạy `bot.py` hoặc `api.py` sẽ tự theo dõi
+file Python trong `app/`, các entrypoint và `.env`. Khi lưu thay đổi, tiến trình cũ
+được dừng và chờ thoát rồi mới chạy tiến trình mới, tránh hai bot polling cùng token.
+Thay đổi database, log, cache và thư mục frontend không kích hoạt reload.
+Production không bật cơ chế này. Đặt `DEV_RELOAD=false` để tắt khi cần debug.
+Tiến trình giám sát vẫn chờ sửa code nếu tiến trình con lỗi, kể cả lỗi cú pháp.
+Lần đầu nâng cấp từ bản chưa có cơ chế này, chạy lại lệnh bot/API một lần.
+
+Để frontend cập nhật ngay khi sửa React/CSS, chạy `npm run dev` trong `app/web`
+và mở `http://127.0.0.1:5173/admin/`; Vite proxy API về cổng 8000. Trang `/admin`
+do FastAPI phục vụ dùng bản build, cần `npm run build` sau khi sửa frontend.
 
 - **Telegram:** thêm phương thức vào nhóm handler tương ứng, đăng ký trong `telegram/routing.py`. Nếu có nhóm chức năng mới, tạo handler và khởi tạo trong `telegram/shop.py`. Các nhóm dùng cùng `BotContext` để đọc cấu hình và database.
 - **API mua hàng:** thêm route trong `api/public.py`, định nghĩa response trong `api/schemas.py`. Dùng dependency xác thực có sẵn. Quy tắc trừ ví và giao kho phải nằm trong database để Telegram và API dùng cùng logic.

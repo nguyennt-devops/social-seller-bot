@@ -1,0 +1,135 @@
+# Trang quản trị web
+
+Giao diện tiếng Việt viết bằng React, TypeScript và Tailwind CSS, build bằng Vite.
+FastAPI phục vụ bản build tại `/admin`, dùng chung database và các hàm nghiệp vụ với bot.
+Các trang dùng URL `/admin/overview`, `/admin/products`, `/admin/inventory`,
+`/admin/transactions`, `/admin/settings`. Menu chuyển trang bằng History API;
+mở link trực tiếp, tải lại và nút Back/Forward đều hoạt động. Link `/admin` và
+bookmark cũ dạng `/admin#overview` tự chuyển sang đường dẫn mới tương ứng.
+
+## Chạy cùng bot
+
+Cần Node.js 22.12 trở lên (hoặc Node.js 24/26) để build frontend:
+
+```powershell
+cd app/web
+npm ci
+npm run build
+cd ../..
+.\.venv\Scripts\python.exe -B bot.py
+```
+
+Đặt `API_ENABLED=true`. Nếu bot đang chạy, khởi động lại để nhận API và lệnh mới.
+Mở `http://127.0.0.1:8000/admin` ở môi trường mặc định; khi production, dùng
+`API_BASE_URL` kèm `/admin`. Docker tự build frontend ở stage Node trước khi đóng gói Python.
+
+Trong chat riêng với bot, gửi `/admin` bằng tài khoản thuộc `ADMIN_IDS`.
+Bot trả đường dẫn và key đăng nhập trong tin nhắn tự xóa sau 60 giây. Lịch xóa lưu trong database để tiếp tục sau khi khởi động lại; lỗi Telegram được thử lại. Key vẫn dùng bình thường sau khi tin nhắn bị xóa. Dán key vào trang web để mở dashboard.
+Key chỉ gửi một lần bằng header `Authorization: Bearer ...` khi xác minh. Server tạo
+cookie phiên `bot_manager_session` có **HttpOnly**, **SameSite=Strict**, hạn **30 ngày**;
+production dùng thêm **Secure**. Cookie chứa mã phiên ngẫu nhiên; database chỉ lưu hash
+của mã phiên, không lưu API key thô trong cookie hoặc localStorage/sessionStorage.
+Tải lại trang hoặc mở lại trình duyệt trên cùng domain sẽ tự khôi phục đăng nhập qua
+`GET /api/admin/auth/session`. Phiên vẫn còn khi server reload hoặc khởi động lại.
+Đăng xuất gọi `POST /api/admin/auth/logout`, thu hồi phiên trong database và xóa cookie.
+Thu hồi key, bỏ Telegram ID khỏi `ADMIN_IDS` hoặc hết hạn phiên sẽ mất quyền truy cập.
+Các thao tác dùng cookie yêu cầu header chống CSRF và kiểm tra Origin.
+Màn hình **Bot Manager** gửi key tới `POST /api/admin/auth/verify` bằng header Bearer.
+Chỉ sau khi server trả `verified: true`, `role: admin` và Telegram ID admin hợp lệ,
+web mới mở giao diện quản lý và tải dữ liệu. Key sai trả 401; key của user thường
+trả 403. Giao diện xóa key nhập sai, hiển thị “Truy cập bị chặn” và không gửi
+yêu cầu tải dữ liệu quản trị. Lỗi kết nối hoặc phản hồi verify không hợp lệ cũng
+không mở giao diện. Server kiểm tra key và danh sách `ADMIN_IDS` trên mọi yêu cầu
+quản trị; nếu bị từ chối ở bất kỳ thao tác nào, web xóa trạng thái quản trị và
+quay về màn hình xác minh.
+
+## Chức năng
+
+Dữ liệu tự đồng bộ ngầm sau mỗi 5 giây khi trang đang hiển thị và có mạng, gồm
+tổng quan, sản phẩm, tồn kho và lịch sử giao dịch nạp tiền. Các lượt tải không chồng nhau;
+lượt tải ngầm giữ nguyên dữ liệu đang xem, ô tìm kiếm, bộ lọc, trang và biểu mẫu đang nhập.
+Sau thao tác lưu, nhập kho hoặc xử lý giao dịch lỗi, web tải lại ngay. Nếu trang phân trang
+không còn bản ghi do người khác xử lý, web tự lùi về trang trước còn dữ liệu.
+Khi ẩn tab hoặc mất mạng, web dừng tải; khi quay lại tab/cửa sổ hoặc có mạng trở lại,
+web cập nhật ngay. Lỗi máy chủ giữ dữ liệu cũ và tự thử lại với khoảng chờ tăng dần,
+tối đa 30 giây. Phiên hết hạn hoặc bị thu hồi sẽ quay về màn hình xác minh.
+Đây là polling, thay đổi từ bot hoặc phiên quản trị khác thường hiển thị trong khoảng
+5 giây cộng thời gian trả lời API. Nút Làm mới vẫn dùng được khi cần cập nhật ngay.
+
+- Tổng quan: doanh thu, số đơn, khách hàng, tồn kho và doanh thu theo ngày (UTC+7).
+  Biểu đồ có ô chọn **12 Tháng**, **7 Ngày** (mặc định), **24 Giờ**; dữ liệu được
+  gộp theo tháng/ngày/giờ Việt Nam, tính cả kỳ hiện tại. Các kỳ không có đơn được
+  hiển thị bằng 0. Đổi khoảng thời gian tải ngầm và giữ lựa chọn khi chuyển trang.
+- Sản phẩm: tạo mới; sửa giá, format, product type và ẩn/hiện; tìm kiếm, lọc trạng thái.
+- Kho tài nguyên: xem tồn theo sản phẩm; nhập file TXT UTF-8 tối đa 2 MB / 5.000 dòng.
+  Mỗi tài khoản một dòng, không có tiêu đề; trường trống vẫn giữ dấu `|`.
+  Tài khoản trùng trong cùng sản phẩm được bỏ qua. Nếu format đã đổi trong lúc chọn file,
+  API từ chối nhập để người quản trị tải lại danh mục.
+- Giao dịch: hiển thị toàn bộ lịch sử nạp tiền, gồm giao dịch ngân hàng và yêu cầu
+  chưa thanh toán. Bốn chỉ số tổng hợp gồm tổng tiền đã nạp, số giao dịch thành công,
+  cần đối soát và hết hạn. Bộ lọc có Tất cả, Thành công, Cần đối soát, Hết hạn,
+  Chờ thanh toán và Đã đóng; tìm theo mã nạp, khách hàng, Telegram ID hoặc mã giao dịch.
+  Tìm tên không phân biệt dấu và chữ hoa/thường; phân trang 20 bản ghi.
+  Yêu cầu đã có giao dịch ghi nhận không hiển thị trùng. Tổng tiền đã nạp chỉ tính
+  khoản đã cộng ví; giao dịch bị bỏ qua hoặc webhook gửi lại không làm tăng tổng này.
+  Hết hạn là yêu cầu chưa nhận thanh toán; khoản tiền đến sau hạn vẫn cần đối soát.
+  Link cũ `#topups` và `#issues` đều mở trang `#transactions`.
+  Thành công, chờ thanh toán và hết hạn chỉ xem chi tiết; chỉ nhóm Cần đối soát có
+  thao tác xử lý. Các trường hợp cần đối soát gồm sai số tiền, không tìm thấy mã,
+  thiếu mã, nhiều mã, tiền đến sau hạn hoặc yêu cầu đã bị từ chối.
+  Xem số tiền thực nhận, nội dung chuyển khoản, mã ngân hàng và tài khoản nhận;
+  nhập mã nạp để kiểm tra khách hàng trước khi xác nhận cộng ví.
+  Chỉ cộng khi số tiền khớp, đúng ngân hàng/tài khoản nhận và yêu cầu chưa được cộng.
+  Với giao dịch sai số tiền, cần mã nạp của đúng khách có số tiền khớp; không sửa
+  số tiền giao dịch hoặc cộng chênh lệch. Có thể đối soát yêu cầu đã hết hạn/từ chối.
+  Hoặc đóng giao dịch không cộng ví; cả hai thao tác đều yêu cầu ghi chú và xác nhận.
+  Lịch sử lưu kết quả, mã nạp đối soát, người xử lý, thời gian và lý do lỗi gốc.
+  Transaction bảo đảm một giao dịch/yêu cầu chỉ cộng ví một lần khi thao tác đồng
+  thời với admin khác hoặc webhook; thông tin gốc vẫn cho phép Pay2S gửi lại an toàn.
+  Khi chạy cùng bot, khách nhận thông báo sau khi đối soát cộng ví.
+- Cấu hình bot: chỉ xem môi trường, địa chỉ API, trạng thái thanh toán và giới hạn tài nguyên.
+  Thay đổi cấu hình vận hành qua `.env` rồi khởi động lại. Không hiển thị token/khóa bí mật.
+
+## Phát triển giao diện
+
+Chạy API trên cổng 8000 rồi chạy frontend với Vite ở terminal khác:
+
+```powershell
+cd app/web
+npm ci
+npm run dev
+```
+
+Mở `http://127.0.0.1:5173/admin/`. Vite proxy `/api` về `http://127.0.0.1:8000`;
+sửa `vite.config.ts` nếu API dùng cổng khác. Cấu trúc frontend:
+
+- `src/App.tsx`: điều hướng, dữ liệu và các màn hình quản trị.
+- `src/Transactions.tsx`, `src/transactions.css`: lịch sử nạp tiền, bộ lọc, chỉ số và chi tiết.
+- `src/components.tsx`: biểu mẫu, modal, bảng và các component dùng lại.
+- `src/api.ts`, `src/types.ts`: HTTP client và kiểu dữ liệu.
+- `src/styles.css`: Tailwind và các quy tắc trình bày dùng chung.
+- `src/responsive.css`: menu dưới cho điện thoại, bảng dạng thẻ, vùng chạm và biểu mẫu thích ứng.
+- `src/desktop.css`: cỡ chữ, khoảng cách và bảng tối ưu cho laptop/desktop; chữ nội dung 14–16 px, tiêu đề khu vực 18 px và tiêu đề trang 32 px.
+
+## Kiểm tra
+
+```powershell
+cd app/web
+npm run build
+npx playwright install chromium
+npm test
+```
+
+Playwright kiểm tra toàn bộ luồng quản trị ở desktop, tablet, điện thoại 320/390/430 px
+và chế độ xoay ngang với API giả lập; không dùng dữ liệu cửa hàng. Trên điện thoại,
+menu cố định ở cạnh dưới và danh sách hiển thị dạng thẻ để không cần kéo ngang.
+Các ô nhập có cỡ chữ 16 px và nút thao tác tối thiểu 44 px; biểu mẫu cuộn được
+trong màn hình, vẫn truy cập được nút lưu và đóng.
+
+Để dùng điện thoại, mở domain HTTPS của bot kèm `/admin`. Địa chỉ `127.0.0.1`
+trên điện thoại trỏ về chính điện thoại, không phải máy đang chạy bot.
+`tests/test_admin_api.py`, `tests/test_transactions.py` và `tests/test_payment_reconciliation.py` kiểm tra API và SQLite thật trong thư mục tạm: phân quyền,
+nhập trùng, sai format, giới hạn file, duyệt đồng thời và lỗi thông báo Telegram.
+API quản trị nằm dưới `/api/admin`, không đưa vào Swagger mua hàng của khách.
+
+Admin chỉ có `/admin` trong menu Telegram; toàn bộ chức năng quản trị còn lại chỉ thực hiện trên web.

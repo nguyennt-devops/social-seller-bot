@@ -21,6 +21,7 @@ Nguồn đối chiếu:
 Trong `.env`:
 
 ```dotenv
+APP_ENV=production
 API_ENABLED=true
 API_BASE_URL=https://YOUR_API_DOMAIN
 PAY2S_WEBHOOK_ENABLED=true
@@ -36,7 +37,11 @@ Thay ngân hàng, tài khoản, chủ tài khoản bằng thông tin nhận ti�
 
 Trên dashboard Pay2S, tạo Webhook cho tài khoản nhận tiền, chọn **Nhận tiền**, đặt Endpoint là URL ở trên. Sao chép token Hook được Pay2S hiển thị lúc tạo vào `PAY2S_WEBHOOK_TOKEN`; đây là token riêng, không phải API key `sk_...` của khách. Khởi động lại bot sau khi điền cấu hình. Chưa có token/tài khoản thì giữ `PAY2S_WEBHOOK_ENABLED=false`.
 
-Server mặc định nghe local port 8000; đưa endpoint ra domain HTTPS bằng reverse proxy như API mua hàng. Dùng cùng server và database, không cần tiến trình thanh toán riêng. Không cần gọi API đăng ký Hook hay lưu mật khẩu tài khoản Pay2S trong bot.
+Production chỉ cấu hình domain công khai trong `API_BASE_URL`. Cổng nội bộ lấy tự động từ
+`SERVER_PORT` hoặc `PORT` do hosting cấp (mặc định 8000); `API_HOST/API_PORT` chỉ dùng cho
+development. Đưa endpoint ra domain HTTPS bằng reverse proxy hoặc tunnel, giữ Host đúng
+hostname của `API_BASE_URL`. Dùng cùng server và database, không cần tiến trình thanh toán riêng.
+Không cần gọi API đăng ký Hook hay lưu mật khẩu tài khoản Pay2S trong bot.
 
 ## Luồng nạp tiền
 
@@ -46,7 +51,7 @@ Server mặc định nghe local port 8000; đưa endpoint ra domain HTTPS bằng
 4. Pay2S gửi giao dịch tới endpoint. Bot kiểm tra token, ngân hàng, tài khoản, chiều tiền vào, mã nạp và số tiền.
 5. Nếu khớp một yêu cầu đang chờ và còn hạn **10 phút từ lúc tạo**, bot cộng ví đúng một lần, lưu lịch sử nạp và gửi thông báo cho khách.
 
-Hạn nạp lưu cố định trong `topups.expires_at`, không gia hạn khi mở lại yêu cầu hoặc khởi động server. Từ giây thứ 600, yêu cầu chuyển sang `expired`; tạo lại sẽ có mã mới. Thời điểm kiểm tra là lúc server xử lý webhook, không dựa vào `transactionDate` do ngân hàng gửi. Giao dịch đến sau hạn được lưu `review` với lý do `topup_expired` để admin đối soát qua `/paymentissues`, không tự cộng ví. QR trong tin nhắn cũ vẫn có thể quét nên khách cần tạo yêu cầu mới khi hết hạn.
+Hạn nạp lưu cố định trong `topups.expires_at`, không gia hạn khi mở lại yêu cầu hoặc khởi động server. Từ giây thứ 600, yêu cầu chuyển sang `expired`; tạo lại sẽ có mã mới. Thời điểm kiểm tra là lúc server xử lý webhook, không dựa vào `transactionDate` do ngân hàng gửi. Giao dịch đến sau hạn được lưu `review` với lý do `topup_expired` để admin đối soát ở trang **Giao dịch → Cần đối soát** trên web, không tự cộng ví. QR trong tin nhắn cũ vẫn có thể quét nên khách cần tạo yêu cầu mới khi hết hạn.
 
 ### Ảnh QR chuyển khoản
 
@@ -102,7 +107,7 @@ Giao dịch, cập nhật yêu cầu nạp và cộng ví nằm trong cùng tran
 | Đúng giao dịch nạp | Lưu `credited`, cộng ví và duyệt yêu cầu |
 | Gửi lại giao dịch đã nhận | ACK thành công, không cộng lại |
 | Tiền ra / sai ngân hàng / sai tài khoản | Lưu `ignored`, không cộng |
-| Không có mã nạp | Lưu `ignored`, không cộng |
+| Không có mã nạp | Lưu `ignored`, không tự cộng; xuất hiện trong **Giao dịch → Cần đối soát** để đối soát |
 | Không tìm thấy yêu cầu / nhiều mã nạp / sai số tiền / yêu cầu bị từ chối | Lưu `review`, không cộng |
 | Yêu cầu đã duyệt trước đó | Lưu `already_approved`, không cộng |
 | Cùng ID giao dịch nhưng khác số tiền, tài khoản, chiều hoặc mã nạp | HTTP 409, `success=false`, không xử lý batch |
@@ -117,6 +122,6 @@ Bot chạy bằng `bot.py` gửi thông báo Telegram sau khi lưu khoản nạp
 
 ## Kiểm tra vận hành
 
-Admin dùng `/paymentissues` để xem tối đa 20 giao dịch mới nhất cần kiểm tra. Bảng `pay2s_transactions` lưu trạng thái và lý do đối soát. Dùng `/pending` để xem yêu cầu nạp chưa xử lý; chỉ `/approve ID` sau khi đã đối soát số tiền thực nhận. `/reject ID` từ chối yêu cầu. Các lệnh này chỉ dành cho admin.
+Admin mở **Giao dịch → Cần đối soát** trên web để xem các giao dịch cần kiểm tra; các nhóm khác trong trang Giao dịch hiển thị cả khoản nạp thành công, yêu cầu chờ thanh toán và hết hạn. Kiểm tra chi tiết ngân hàng, nhập mã nạp để xác minh khách và số tiền, rồi đối soát cộng ví hoặc đóng không cộng ví. Số tiền phải khớp yêu cầu, đúng tài khoản/ngân hàng nhận và chưa được cộng; giao dịch sai số tiền cần một yêu cầu có số tiền khớp của đúng khách. Không sửa số tiền giao dịch. Cả hai thao tác yêu cầu ghi chú và lưu lịch sử quản trị viên/thời gian ở `payment_issue_resolutions`. Nguyên nhân và mã nạp gốc được giữ để Pay2S gửi lại an toàn. Gửi `/admin` trong chat riêng để lấy key đăng nhập web (tin nhắn tự xóa sau 60 giây).
 
 Giữ token Hook trong `.env`, không gửi cho khách. Access log Uvicorn đã tắt; không ghi token/raw payload ngân hàng vào log. Chưa đăng ký Hook hoặc thử giao dịch thật nếu chưa điền tài khoản và token Pay2S thật.
