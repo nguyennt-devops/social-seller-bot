@@ -41,11 +41,26 @@ async def start_services(bot: Bot, shop: Shop):
             )
             await shop.db.remember_ui_page(user_id, message.message_id)
 
+    async def notify_topup_decision(user_id: int, amount: int, reference: str, approve: bool):
+        user = await shop.db.user(user_id)
+        with using_language(user['language'] if user else 'vi'):
+            action = tr('đã được cộng ví') if approve else tr('đã bị từ chối')
+            message = await bot.send_message(
+                user_id,
+                tr('Yêu cầu nạp {p0} ({p1}) {p2}.', p0=reference, p1=money(amount), p2=action),
+            )
+            await shop.db.remember_ui_page(user_id, message.message_id)
+
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(shop.cfg, shop.db, notify_topup=notify_topup),
-            host=shop.cfg.api_host,
-            port=shop.cfg.api_port,
+            create_app(
+                shop.cfg,
+                shop.db,
+                notify_topup=notify_topup,
+                notify_topup_decision=notify_topup_decision,
+            ),
+            host=shop.cfg.api_bind_host,
+            port=shop.cfg.api_bind_port,
             access_log=False,
             log_level='info',
         )
@@ -58,7 +73,7 @@ async def start_services(bot: Bot, shop: Shop):
                 await api_task
                 raise RuntimeError('API failed to start')
             await asyncio.sleep(0.05)
-        log.info('API ready on %s:%s', shop.cfg.api_host, shop.cfg.api_port)
+        log.info('API ready at %s', shop.cfg.api_base_url)
         polling_task = asyncio.create_task(
             dispatcher.start_polling(
                 bot,
@@ -96,7 +111,7 @@ async def main():
             link_preview=LinkPreviewOptions(is_disabled=True),
         ),
     ) as bot:
-        await setup_commands(bot)
+        await setup_commands(bot, cfg.admin_ids)
         # Long polling; preserve queued updates and do not change webhook configuration silently.
         webhook = await bot.get_webhook_info()
         if webhook.url:
@@ -118,4 +133,4 @@ def run_bot():
 
 def run_api():
     cfg = load_config()
-    uvicorn.run(create_app(cfg), host=cfg.api_host, port=cfg.api_port, access_log=False)
+    uvicorn.run(create_app(cfg), host=cfg.api_bind_host, port=cfg.api_bind_port, access_log=False)

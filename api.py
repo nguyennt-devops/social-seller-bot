@@ -1,6 +1,6 @@
 """Start the HTTP API without Telegram polling."""
 
-from app.runtime import run_api
+from app.dev import run_entrypoint
 
 if __name__ == '__main__':
-    run_api()
+    run_entrypoint('api')

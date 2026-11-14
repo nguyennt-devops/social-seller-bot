@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,9 +23,13 @@ class Config:
     warranty_text: str = 'Gửi mã đơn và mô tả lỗi cho hỗ trợ để được kiểm tra.'
     manual_topups_enabled: bool = False
     api_enabled: bool = True
+    app_env: str = 'development'
+    admin_session_cookie: str = 'bot_manager_session'
+    demo_mode: bool = False
     api_host: str = '127.0.0.1'
     api_port: int = 8000
     api_base_url: str = 'http://127.0.0.1:8000'
+    platform_port: int = 8000
     pay2s_webhook_enabled: bool = False
     pay2s_webhook_token: str = ''
     pay2s_gateway: str = ''
@@ -45,9 +50,38 @@ class Config:
     def support_url(self):
         return 'https://t.me/' + self.support_username if self.support_username else ''
 
+    @property
+    def is_production(self):
+        return self.app_env == 'production'
+
+    @property
+    def api_bind_host(self):
+        return '0.0.0.0' if self.is_production else self.api_host
+
+    @property
+    def api_bind_port(self):
+        return self.platform_port if self.is_production else self.api_port
+
+
+def _port(name: str, value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as exc:
+        raise ValueError(f'{name} phải là số nguyên từ 1 đến 65535.') from exc
+    if not 1 <= port <= 65535:
+        raise ValueError(f'{name} phải từ 1 đến 65535.')
+    return port
+
 
 def load_config() -> Config:
     load_dotenv(BASE_DIR / '.env')
+    app_env = os.getenv('APP_ENV', 'development').strip().lower()
+    app_env = {'dev': 'development', 'developer': 'development', 'prod': 'production'}.get(
+        app_env, app_env
+    )
+    if app_env not in ('development', 'production'):
+        raise ValueError('APP_ENV phải là development hoặc production.')
+    api_enabled = os.getenv('API_ENABLED', 'true').lower() == 'true'
     token = os.getenv('BOT_TOKEN', '').strip()
     if not token or token == 'put-your-bot-token-here':
         raise ValueError(
@@ -66,11 +100,23 @@ def load_config() -> Config:
     db_path = Path(os.getenv('DB_PATH', 'shopmail.db'))
     if not db_path.is_absolute():
         db_path = BASE_DIR / db_path
-    api_base_url = os.getenv('API_BASE_URL', Config.api_base_url).strip().rstrip('/')
-    parsed_url = urlsplit(api_base_url)
+    api_base_url = (
+        os.getenv('API_BASE_URL', '' if app_env == 'production' else Config.api_base_url)
+        .strip()
+        .rstrip('/')
+    )
+    if app_env == 'production' and api_enabled and not api_base_url:
+        raise ValueError('Production cần API_BASE_URL là domain HTTPS công khai.')
+    if not api_base_url and not api_enabled:
+        api_base_url = Config.api_base_url
+    try:
+        parsed_url = urlsplit(api_base_url)
+        url_port = parsed_url.port
+    except ValueError as exc:
+        raise ValueError('API_BASE_URL không hợp lệ.') from exc
     if (
         parsed_url.scheme not in ('http', 'https')
-        or not parsed_url.netloc
+        or not parsed_url.hostname
         or parsed_url.username
         or parsed_url.password
         or parsed_url.query
@@ -80,19 +126,38 @@ def load_config() -> Config:
         raise ValueError(
             'API_BASE_URL phải là URL gốc http/https, không chứa thông tin đăng nhập, đường dẫn hay query.'
         )
-    try:
-        api_port = int(os.getenv('API_PORT', '8000'))
-    except ValueError as exc:
-        raise ValueError('API_PORT phải là số nguyên từ 1 đến 65535.') from exc
-    if not 1 <= api_port <= 65535:
-        raise ValueError('API_PORT phải từ 1 đến 65535.')
+    api_host, api_port, platform_port = Config.api_host, Config.api_port, Config.platform_port
+    if app_env == 'production':
+        if api_enabled:
+            hostname = parsed_url.hostname.lower()
+            local_host = hostname == 'localhost' or hostname.endswith('.localhost')
+            try:
+                address = ip_address(hostname)
+                local_host = local_host or address.is_loopback or address.is_unspecified
+            except ValueError:
+                pass
+            if parsed_url.scheme != 'https' or url_port not in (None, 443) or local_host:
+                raise ValueError(
+                    'Production cần API_BASE_URL là domain HTTPS công khai, không kèm cổng nội bộ.'
+                )
+        port_name, port_value = next(
+            (
+                (name, os.environ[name].strip())
+                for name in ('SERVER_PORT', 'PORT')
+                if os.getenv(name, '').strip()
+            ),
+            ('PORT', str(Config.platform_port)),
+        )
+        platform_port = _port(port_name, port_value)
+    else:
+        api_host = os.getenv('API_HOST', Config.api_host).strip()
+        api_port = _port('API_PORT', os.getenv('API_PORT', str(Config.api_port)))
     bank = [os.getenv(k, '').strip() for k in ('BANK_NAME', 'BANK_ACCOUNT', 'BANK_OWNER')]
     if any(bank) and not all(bank):
         raise ValueError('Cần điền đủ BANK_NAME, BANK_ACCOUNT, BANK_OWNER hoặc để trống cả ba.')
     pay2s_enabled = os.getenv('PAY2S_WEBHOOK_ENABLED', 'false').lower() == 'true'
     pay2s_token = os.getenv('PAY2S_WEBHOOK_TOKEN', '').strip()
     pay2s_gateway = os.getenv('PAY2S_GATEWAY', '').strip().upper()
-    api_enabled = os.getenv('API_ENABLED', 'true').lower() == 'true'
     manual_topups_enabled = os.getenv('MANUAL_TOPUPS_ENABLED', 'false').lower() == 'true'
     if pay2s_enabled:
         if not pay2s_token or any(char.isspace() for char in pay2s_token):
@@ -132,9 +197,11 @@ def load_config() -> Config:
         warranty_text=os.getenv('WARRANTY_TEXT', Config.warranty_text)[:1500],
         manual_topups_enabled=manual_topups_enabled,
         api_enabled=api_enabled,
-        api_host=os.getenv('API_HOST', '127.0.0.1').strip(),
+        app_env=app_env,
+        api_host=api_host,
         api_port=api_port,
         api_base_url=api_base_url,
+        platform_port=platform_port,
         pay2s_webhook_enabled=pay2s_enabled,
         pay2s_webhook_token=pay2s_token,
         pay2s_gateway=pay2s_gateway,

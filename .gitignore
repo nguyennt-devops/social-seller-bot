@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.db
 *.db-*
 *.sqlite
@@ -15,6 +16,10 @@ __pycache__/
 .venv/
 .runtime/
 .ruff_cache/
+.claude/
+app/web/node_modules/
+app/web/dist/
+app/web/*.tsbuildinfo
 *.pyc
 *.log
 *.zip

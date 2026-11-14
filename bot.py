@@ -1,6 +1,6 @@
 """Start the Telegram bot and its HTTP API."""
 
-from app.runtime import run_bot
+from app.dev import run_entrypoint
 
 if __name__ == '__main__':
-    run_bot()
+    run_entrypoint('bot')

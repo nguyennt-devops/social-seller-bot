@@ -17,12 +17,21 @@ from app.telegram.shop import Shop
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_bot_and_real_http_server_start_and_stop_together(self):
+        await self.check_services('development')
+
+    async def test_production_serves_public_hostname_on_automatic_internal_binding(self):
+        await self.check_services('production')
+
+    async def check_services(self, environment):
         with tempfile.TemporaryDirectory() as temp:
             cfg = Config(
                 bot_token='123456:FAKE_TEST_TOKEN',
                 admin_ids=frozenset({999}),
                 db_path=str(Path(temp) / 'shop.db'),
                 api_port=0,
+                app_env=environment,
+                platform_port=0,
+                api_base_url='https://api.example.com',
                 pay2s_webhook_enabled=True,
                 pay2s_webhook_token='runtime-hook-token',
                 pay2s_gateway='ACB',
@@ -55,7 +64,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                     server = servers[0]
                     port = server.servers[0].sockets[0].getsockname()[1]
                     async with httpx.AsyncClient(
-                        base_url=f'http://127.0.0.1:{port}', trust_env=False
+                        base_url=f'http://127.0.0.1:{port}',
+                        trust_env=False,
+                        headers={'Host': 'api.example.com'},
                     ) as client:
                         checks.append((await client.get('/health')).json())
                         checks.append((await client.get('/docs')).status_code)
@@ -100,6 +111,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(polling.options['handle_signals'])
             self.assertFalse(polling.options['close_bot_session'])
             self.assertTrue(servers[0].should_exit)
+            self.assertEqual(
+                servers[0].config.host, '0.0.0.0' if cfg.is_production else '127.0.0.1'
+            )
             polling.storage.close.assert_awaited_once()
 
 

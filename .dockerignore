@@ -1,10 +1,13 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 .venv
 .runtime
 .ruff_cache
 .git
+app/web/node_modules
+app/web/dist
 __pycache__
 tests
 data
