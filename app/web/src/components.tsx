@@ -3,6 +3,8 @@ import type { FormEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
   Check,
+  Eye,
+  EyeOff,
   FileUp,
   KeyRound,
   LoaderCircle,
@@ -11,6 +13,7 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { message, money, number } from "./api";
@@ -23,7 +26,8 @@ export function Login({
 }) {
   const [key, setKey] = useState(""),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [visible, setVisible] = useState(false);
   const submitting = useRef(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -47,29 +51,41 @@ export function Login({
         <div className="auth-emblem">
           <ShieldCheck size={27} />
         </div>
-        <span className="eyebrow">CỔNG QUẢN TRỊ</span>
+        <span className="eyebrow">Cổng quản trị</span>
         <h1 id="auth-title">Bot Manager</h1>
         <p className="auth-description">
           Xác minh API key để truy cập không gian quản lý bot.
         </p>
         <form onSubmit={submit} aria-busy={busy}>
           <label htmlFor="admin-key">API key</label>
-          <input
-            id="admin-key"
-            type="password"
-            value={key}
-            onChange={(e) => {
-              setKey(e.target.value);
-              setError("");
-            }}
-            placeholder="Nhập API key của bạn"
-            aria-invalid={!!error}
-            aria-describedby={error ? "auth-error" : undefined}
-            required
-            autoComplete="off"
-            spellCheck={false}
-            disabled={busy}
-          />
+          <div className="password-field">
+            <input
+              id="admin-key"
+              type={visible ? "text" : "password"}
+              value={key}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setError("");
+              }}
+              placeholder="Nhập API key của bạn"
+              aria-invalid={!!error}
+              aria-describedby={error ? "auth-error" : undefined}
+              required
+              autoComplete="current-password"
+              spellCheck={false}
+              disabled={busy}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              onClick={() => setVisible((v) => !v)}
+              aria-label={visible ? "Ẩn khóa đã nhập" : "Hiện khóa đã nhập"}
+              aria-pressed={visible}
+              disabled={busy}
+            >
+              {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </div>
           {error && (
             <div className="auth-error" id="auth-error" role="alert">
               <strong>Truy cập bị chặn</strong>
@@ -101,6 +117,16 @@ export function Login({
   );
 }
 
+export function Skeleton({ lines = 3 }: { lines?: number }) {
+  return (
+    <div className="skeleton" aria-hidden="true">
+      {Array.from({ length: lines }, (_, i) => (
+        <span key={i} className="skeleton-line" />
+      ))}
+    </div>
+  );
+}
+
 export function Empty({
   title,
   description,
@@ -128,14 +154,24 @@ export function ProductTable({
   showStockUnit = true,
   edit,
   upload,
+  remove,
 }: {
   products: Product[];
   inventory?: boolean;
   showStockUnit?: boolean;
   edit: (p: Product) => void;
   upload: (p: Product) => void;
+  remove: (p: Product) => void;
 }) {
-  const max = Math.max(1, ...products.map((p) => p.stock));
+  const toneFor = (p: Product) => {
+    let hash = 0;
+    const key = p.product_type || p.name;
+    for (let i = 0; i < key.length; i += 1)
+      hash = (hash * 31 + key.charCodeAt(i)) % 997;
+    return hash % 4;
+  };
+  const lowStock = (p: Product) =>
+    p.active !== 0 && p.stock > 0 && p.stock < 10;
   return (
     <div className="table-wrap">
       <table>
@@ -145,15 +181,15 @@ export function ProductTable({
             <th>{inventory ? "Định dạng tài khoản" : "Giá bán"}</th>
             <th>Tồn kho</th>
             <th>Trạng thái</th>
-            <th className="w-24">Thao tác</th>
+            <th className="product-actions-heading">Thao tác</th>
           </tr>
         </thead>
         <tbody>
-          {products.map((p, i) => (
+          {products.map((p) => (
             <tr key={p.id}>
               <td data-label="Sản phẩm">
                 <div className="product-cell">
-                  <span className={`product-icon tone-${i % 4}`}>
+                  <span className={`product-icon tone-${toneFor(p)}`}>
                     {p.name.charAt(0).toUpperCase()}
                   </span>
                   <div>
@@ -187,21 +223,18 @@ export function ProductTable({
                     </>
                   )}
                 </span>
-                {inventory && (
-                  <div className="inventory-progress">
-                    <span style={{ width: `${(p.stock / max) * 100}%` }} />
-                  </div>
-                )}
               </td>
               <td data-label="Trạng thái">
                 <span
-                  className={`pill ${!p.active ? "muted" : p.stock === 0 ? "warning" : ""}`}
+                  className={`pill ${!p.active ? "muted" : p.stock === 0 || lowStock(p) ? "warning" : ""}`}
                 >
                   {!p.active
                     ? "Đang ẩn"
                     : p.stock === 0
                       ? "Hết hàng"
-                      : "Đang bán"}
+                      : lowStock(p)
+                        ? "Sắp hết"
+                        : "Đang bán"}
                 </span>
               </td>
               <td data-label="Thao tác">
@@ -209,7 +242,7 @@ export function ProductTable({
                   <button
                     onClick={() => upload(p)}
                     className="icon-button"
-                    title={`Nhập kho ${p.name}`}
+                    title={`Nhập Kho ${p.name}`}
                     aria-label={`Nhập kho ${p.name}`}
                   >
                     <PackagePlus size={16} aria-hidden="true" />
@@ -218,11 +251,20 @@ export function ProductTable({
                   <button
                     onClick={() => edit(p)}
                     className="icon-button"
-                    title={`Chỉnh sửa ${p.name}`}
+                    title={`Chỉnh Sửa ${p.name}`}
                     aria-label={`Chỉnh sửa ${p.name}`}
                   >
                     <Pencil size={15} />
                     <span className="action-label">Chỉnh sửa</span>
+                  </button>
+                  <button
+                    onClick={() => remove(p)}
+                    className="icon-button delete-product-button"
+                    title={`Xóa Sản Phẩm ${p.name}`}
+                    aria-label={`Xóa sản phẩm ${p.name}`}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                    <span className="action-label">Xóa</span>
                   </button>
                 </div>
               </td>
@@ -236,11 +278,13 @@ export function ProductTable({
 
 export function Modal({
   title,
+  kicker,
   children,
   close,
   busy,
 }: {
   title: string;
+  kicker?: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
@@ -250,12 +294,20 @@ export function Modal({
     const element = ref.current!;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    element.showModal();
+    if (!element.open) element.showModal();
     return () => {
-      element.close();
+      if (element.open) element.close();
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+  useEffect(() => {
+    if (busy) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close, busy]);
   return (
     <dialog
       ref={ref}
@@ -267,7 +319,7 @@ export function Modal({
     >
       <div className="modal-header">
         <div>
-          <span className="eyebrow">QUẢN LÝ CỬA HÀNG</span>
+          {kicker && <span className="eyebrow">{kicker}</span>}
           <h2 id="modal-title">{title}</h2>
         </div>
         <button
@@ -286,6 +338,69 @@ export function Modal({
 
 const DEFAULT_FORMAT =
   "Username|Password|TwoFA|Email|EmailPassword|RefreshToken|ClientId|EmailRecovery|PasswordRecovery";
+export function DeleteProductForm({
+  product,
+  remove,
+  close,
+}: {
+  product: Product;
+  remove: () => Promise<void>;
+  close: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submitting = useRef(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await remove();
+    } catch (error) {
+      setError(message(error));
+      setBusy(false);
+      submitting.current = false;
+    }
+  }
+  return (
+    <Modal title="Xóa sản phẩm" kicker="Sản phẩm" close={close} busy={busy}>
+      <form onSubmit={submit}>
+        <p>
+          Xóa sản phẩm <strong>{product.name}</strong> khỏi danh sách quản lý và
+          cửa hàng? Sản phẩm sẽ ngừng bán và không thể nhập thêm kho. Lịch sử
+          đơn hàng đã mua vẫn được giữ lại.
+        </p>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={close}
+            autoFocus
+          >
+            Hủy
+          </button>
+          <button className="button danger" disabled={busy}>
+            {busy ? (
+              <LoaderCircle size={16} className="animate-spin" />
+            ) : (
+              <Trash2 size={16} />
+            )}
+            Xác nhận xóa
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export function ProductForm({
   product,
   save,
@@ -296,10 +411,24 @@ export function ProductForm({
   close: () => void;
 }) {
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [format, setFormat] = useState(product?.format ?? DEFAULT_FORMAT);
+  useEffect(() => {
+    setFormat(product?.format ?? DEFAULT_FORMAT);
+    setError("");
+  }, [product?.id]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const rawFormat = String(form.get("format")).trim();
+    const fields = rawFormat
+      .split("|")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (fields.length < 2)
+      return setError("Định dạng cần ít nhất 2 trường, cách nhau bằng dấu |.");
+    if (!fields.some((field) => /^(username|email)$/i.test(field)))
+      return setError("Định dạng cần có Username hoặc Email để nhập kho.");
     setBusy(true);
     setError("");
     const body = {
@@ -326,6 +455,7 @@ export function ProductForm({
   return (
     <Modal
       title={product ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm mới"}
+      kicker="Sản phẩm"
       close={close}
       busy={busy}
     >
@@ -386,8 +516,12 @@ export function ProductForm({
             <textarea
               id="product-format"
               name="format"
-              defaultValue={product?.format ?? DEFAULT_FORMAT}
-              rows={2}
+              value={format}
+              onChange={(e) => {
+                setFormat(e.target.value);
+                setError("");
+              }}
+              rows={3}
               className="font-mono text-xs"
               required
             />
@@ -396,6 +530,17 @@ export function ProductForm({
               Email|Password|RefreshToken|ClientId. Cần Username hoặc Email để
               nhập kho.
             </p>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy || format === DEFAULT_FORMAT}
+              onClick={() => {
+                setFormat(DEFAULT_FORMAT);
+                setError("");
+              }}
+            >
+              Dùng định dạng mẫu
+            </button>
           </div>
           {product && (
             <label className="switch-label" htmlFor="active">
@@ -472,7 +617,12 @@ export function ImportForm({
     }
   }
   return (
-    <Modal title="Nhập tài nguyên vào kho" close={close} busy={busy}>
+    <Modal
+      title="Nhập tài nguyên vào kho"
+      kicker="Kho hàng"
+      close={close}
+      busy={busy}
+    >
       <form onSubmit={submit}>
         <fieldset disabled={busy} className="border-0 p-0 m-0">
           <label htmlFor="import-product">Chọn sản phẩm</label>
@@ -490,7 +640,7 @@ export function ImportForm({
           </select>
           {product && (
             <div className="format-box">
-              <span>ĐỊNH DẠNG ĐANG ÁP DỤNG</span>
+              <span>Định dạng đang áp dụng</span>
               <code>{product.format}</code>
             </div>
           )}
@@ -556,18 +706,24 @@ export function Pager({
   count,
   more,
   busy,
+  total,
   change,
 }: {
   offset: number;
   count: number;
   more: boolean;
   busy: boolean;
+  total?: number;
   change: (offset: number) => void;
 }) {
+  const page = Math.floor(offset / 20) + 1;
+  const pages =
+    total !== undefined ? Math.max(1, Math.ceil(total / 20)) : undefined;
   return (
     <div className="pager">
       <span>
         {count ? `${offset + 1}–${offset + count}` : "0"} kết quả · 20 / trang
+        {pages !== undefined && ` · Trang ${page} / ${pages}`}
       </span>
       <div>
         <button

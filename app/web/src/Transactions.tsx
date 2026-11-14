@@ -181,16 +181,11 @@ export default function Transactions({
               )}
             </div>
             <span className="transaction-result-count">
-              {ready ? `${number(data.total)} kết quả` : "Đang tìm kiếm…"}
+              {number(data.total)} kết quả
             </span>
           </div>
         </div>
-        {!ready ? (
-          <div className="loading">
-            <span className="spinner" />
-            Đang tải giao dịch…
-          </div>
-        ) : data.items.length ? (
+        {data.items.length ? (
           <div className="table-wrap transaction-table">
             <table>
               <thead>
@@ -299,8 +294,9 @@ export default function Transactions({
         )}
         <Pager
           offset={offset}
-          count={ready ? data.items.length : 0}
-          more={ready && data.has_more}
+          count={data.items.length}
+          total={data.total}
+          more={data.has_more}
           busy={busy || !ready}
           change={changeOffset}
         />
@@ -344,7 +340,7 @@ export function TransactionDetails({
       : []),
   ];
   return (
-    <Modal title="Chi tiết giao dịch" close={close}>
+    <Modal title="Chi tiết giao dịch" kicker="Giao dịch" close={close}>
       <div className="transaction-detail-heading">
         <TransactionBadge status={item.status} />
         <strong>{money(item.amount)}</strong>
@@ -359,13 +355,13 @@ export function TransactionDetails({
       </div>
       {reasons[item.reason] && item.status !== "success" && (
         <div className="format-box">
-          <span>THÔNG TIN TRẠNG THÁI</span>
+          <span>Thông tin trạng thái</span>
           <p>{reasons[item.reason]}</p>
         </div>
       )}
       {item.payment?.content && (
         <div className="format-box">
-          <span>NỘI DUNG CHUYỂN KHOẢN</span>
+          <span>Nội dung chuyển khoản</span>
           <code>{item.payment.content}</code>
         </div>
       )}

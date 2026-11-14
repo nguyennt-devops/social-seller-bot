@@ -49,7 +49,7 @@ test("server dot follows health checks, detects disconnection and recovers", asy
   await page.getByRole("button", { name: "Xác Minh" }).click();
   const dot = page.locator("header .server-status");
   await expect(dot).toHaveClass(/online/);
-  await expect(dot).toHaveText("");
+  await expect(dot).toContainText("Đang hoạt động");
   await expect(dot).toHaveAccessibleName("Server đang hoạt động");
   await expect(dot).toBeInViewport();
   for (const failure of ["error", "invalid", "network-error"] as const) {

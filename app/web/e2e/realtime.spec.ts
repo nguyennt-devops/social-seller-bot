@@ -94,7 +94,7 @@ async function mockStore(page: Page) {
       });
     throw new Error(`Unexpected request: ${path}`);
   });
-  await page.goto("/admin/#products");
+  await page.goto("/admin/products");
   await expect(page.getByText("Demo Mail", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Làm mới", exact: true }),

@@ -5,6 +5,7 @@ import "./styles.css";
 import "./responsive.css";
 import "./auth.css";
 import "./desktop.css";
+import "./typography.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -1,0 +1,43 @@
+/* Apply title casing to UI headings and labels, keeping data and prose intact. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.topbar-title,
+.nav-text,
+.nav-label,
+.eyebrow,
+.mini-label,
+.sidebar-note > strong,
+.admin-profile strong,
+.stat-top > span:first-child,
+.transaction-metric > div > span,
+.stock-summary .panel > span,
+.quick-item strong,
+.empty > strong,
+.auth-error > strong,
+.settings-row > span,
+.format-box > span,
+.confirm-amount > span,
+.drop-zone > strong,
+label:not(.switch-label),
+.switch-label[for="active"],
+#issue-action,
+#issue-action option,
+.button,
+.text-button,
+.tabs button,
+.transaction-tabs button,
+.pill,
+.transaction-badge,
+.small-chip,
+.server-status-text {
+  text-transform: capitalize;
+}
+
+th,
+.table-wrap td::before {
+  text-transform: uppercase;
+}

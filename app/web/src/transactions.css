@@ -159,42 +159,6 @@
   font-size: 13px;
   white-space: nowrap;
 }
-.transaction-review-button {
-  color: #986d22;
-  border-color: #e9dfc7;
-  background: #fffdf7;
-}
-.transaction-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 12px;
-  line-height: 1.4;
-  font-weight: 500;
-  background: #f0f3f4;
-  color: #76858e;
-}
-.transaction-badge i {
-  flex-shrink: 0;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.transaction-badge.success {
-  background: #eaf5ee;
-  color: #297c55;
-}
-.transaction-badge.review {
-  background: #fff4da;
-  color: #a8791e;
-}
-.transaction-badge.pending {
-  background: #edf3fc;
-  color: #547fa8;
-}
 .transaction-caption {
   color: #8b979e;
   font-size: 12px;

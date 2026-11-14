@@ -8,6 +8,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
   page,
 }, testInfo) => {
   const errors: string[] = [];
+  let deleteRequests = 0;
   await page.route("**/health", (route) =>
     route.fulfill({ json: { status: "ok" } }),
   );
@@ -160,6 +161,18 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
       );
       return route.fulfill({ json: products[0] });
     }
+    if (path === "/products/4" && request.method() === "DELETE") {
+      deleteRequests++;
+      if (deleteRequests === 1)
+        return route.fulfill({
+          status: 503,
+          json: {
+            error: { message: "Chưa thể xóa sản phẩm. Vui lòng thử lại." },
+          },
+        });
+      products = products.filter((product) => product.id !== 4);
+      return route.fulfill({ status: 204 });
+    }
     if (path.endsWith("/inventory")) {
       expect(request.headers()["x-product-format"]).toBe("Email|Password");
       expect(request.postData()).toContain("mail@example.com|secret");
@@ -259,7 +272,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
     await expect(editButton).toBeInViewport();
     expect((await editButton.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expect(
-      page.getByRole("link", { name: "Cấu hình bot", exact: true }),
+      page.getByRole("link", { name: "Cấu hình", exact: true }),
     ).toBeInViewport();
   }
   await page.getByLabel("Tìm sản phẩm").fill("does-not-exist");
@@ -296,7 +309,29 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
     .click();
   await page.getByLabel("Giá bán (VNĐ)").fill("30000");
   await page.getByRole("button", { name: "Lưu thay đổi", exact: true }).click();
-  await expect(page.getByText("30.000 ₫", { exact: true })).toBeVisible();
+  await expect(page.getByText("30.000", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Xóa sản phẩm New resource", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText("New resource");
+  await page.getByRole("button", { name: "Hủy", exact: true }).click();
+  expect(deleteRequests).toBe(0);
+  await expect(page.getByText("New resource", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Xóa sản phẩm New resource", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Xác nhận xóa", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "Chưa thể xóa",
+  );
+  await page.getByRole("button", { name: "Xác nhận xóa", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("New resource", { exact: true })).toHaveCount(0);
+  await expect(page.locator('.toast[role="status"]')).toContainText(
+    "Đã xóa sản phẩm",
+  );
+  expect(deleteRequests).toBe(2);
+  await checkLayout();
   await page.getByRole("link", { name: "Kho tài nguyên", exact: true }).click();
   await checkLayout();
   await page
@@ -346,7 +381,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
     .locator(".modal-footer")
     .getByRole("button", { name: "Đóng", exact: true })
     .click();
-  await page.getByRole("link", { name: "Cấu hình bot", exact: true }).click();
+  await page.getByRole("link", { name: "Cấu hình", exact: true }).click();
   await checkLayout();
   await expect(
     page.getByText("2 MB / 5.000 tài khoản", { exact: true }),

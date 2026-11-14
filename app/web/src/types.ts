@@ -69,6 +69,11 @@ export interface TransactionsData extends Page<Transaction> {
     number
   >;
 }
+export type RevenuePeriod = "12months" | "7days" | "24hours";
+export interface RevenueSeries {
+  period: RevenuePeriod;
+  points: { key: string; label: string; revenue: number; orders: number }[];
+}
 export interface Overview {
   demo_mode?: boolean;
   admin_id: number;
@@ -84,6 +89,7 @@ export interface Overview {
     revenue: number;
   };
   daily: { day: string; revenue: number; orders: number }[];
+  chart?: RevenueSeries;
   settings: {
     environment: string;
     api_base_url: string;

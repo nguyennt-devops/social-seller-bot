@@ -1,0 +1,120 @@
+.revenue-period-select {
+  position: relative;
+  width: 128px;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+.revenue-period-trigger {
+  width: 100%;
+  height: 38px;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  grid-template-rows: 20px;
+  align-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border: 1px solid #dce6df;
+  border-radius: 10px;
+  background: #fff;
+  color: #385448;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px #1e392807;
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.revenue-period-trigger:hover {
+  background: #f6faf7;
+  border-color: #b9cfc2;
+}
+.revenue-period-trigger[aria-expanded="true"] {
+  border-color: #a5c6b2;
+  background: #f6faf7;
+  box-shadow: 0 0 0 3px #156c540b;
+}
+.revenue-period-trigger:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.revenue-period-calendar {
+  color: #7b9285;
+  flex-shrink: 0;
+}
+.revenue-period-trigger > span,
+.revenue-period-option > span {
+  display: block;
+  line-height: 20px;
+}
+.revenue-period-trigger > svg,
+.revenue-period-option > svg {
+  display: block;
+  align-self: center;
+}
+.revenue-period-chevron {
+  margin-left: auto;
+  color: #7b9285;
+  flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.revenue-period-trigger[aria-expanded="true"] .revenue-period-chevron {
+  transform: rotate(180deg);
+}
+.revenue-period-menu {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  z-index: 40;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  border: 1px solid #e0e9e3;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow:
+    0 8px 24px #243a2e16,
+    0 2px 5px #243a2e08;
+}
+.revenue-period-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  grid-template-rows: 20px;
+  align-content: center;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: #56675d;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.revenue-period-option + .revenue-period-option {
+  margin-top: 3px;
+}
+.revenue-period-option.active {
+  background: #f1f6f3;
+}
+.revenue-period-option[aria-selected="true"] {
+  background: var(--green-pale);
+  color: var(--green);
+  font-weight: 600;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .revenue-period-trigger,
+  .revenue-period-option {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .revenue-period-trigger,
+  .revenue-period-chevron {
+    transition: none;
+  }
+}

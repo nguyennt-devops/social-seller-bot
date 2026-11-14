@@ -2,16 +2,27 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f4f3;
   flex-shrink: 0;
-  color: #93a2aa;
+  color: #5f6e77;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .connection.server-status.online {
-  color: #38a67c;
+  color: var(--green-dark);
+  background: var(--green-pale);
 }
 .connection.server-status.offline {
-  color: #d45e5e;
+  color: var(--red);
+  background: var(--red-pale);
+}
+.server-status-text {
+  line-height: 1.2;
 }
 .connection.server-status > i {
   position: relative;

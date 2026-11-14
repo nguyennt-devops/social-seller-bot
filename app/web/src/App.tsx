@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ArrowDownToLine,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import ServerStatus from "./ServerStatus";
+import RevenueChart from "./RevenueChart";
 import Transactions, { TransactionDialog } from "./Transactions";
 import {
   ApiError,
@@ -29,6 +30,7 @@ import {
   request,
   verifyAdmin,
   restoreAdminSession,
+  titleCase,
 } from "./api";
 import {
   CreateButton,
@@ -37,9 +39,12 @@ import {
   Login,
   ProductForm,
   ProductTable,
+  DeleteProductForm,
+  Skeleton,
 } from "./components";
 import type {
   Overview,
+  RevenuePeriod,
   Product,
   Transaction,
   TransactionsData,
@@ -79,13 +84,14 @@ const navigation: {
   },
   {
     id: "settings",
-    label: "Cấu hình bot",
+    label: "Cấu hình",
     description: "Thông tin vận hành và cấu hình đang được áp dụng.",
     icon: Settings,
   },
 ];
 type ModalState =
   | { type: "product"; product?: Product }
+  | { type: "delete-product"; product: Product }
   | { type: "import"; product?: Product; products: Product[] }
   | { type: "transaction"; transaction: Transaction };
 type Data = {
@@ -93,13 +99,19 @@ type Data = {
   products: Product[];
   transactions: TransactionsData;
   transactionKey: string;
+  transactionOffset: number;
 };
 const currentView = (): View => {
-  const hash = location.hash.slice(1);
-  return hash === "topups" || hash === "issues"
+  const pathname = location.pathname.replace(/\/+$/, "");
+  const route =
+    pathname === "/admin"
+      ? location.hash.slice(1)
+      : pathname.slice("/admin/".length);
+  return route === "topups" || route === "issues"
     ? "transactions"
-    : (navigation.find((item) => item.id === hash)?.id ?? "overview");
+    : (navigation.find((item) => item.id === route)?.id ?? "overview");
 };
+const viewPath = (view: View) => `/admin/${view}`;
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false),
@@ -113,20 +125,34 @@ export default function App() {
   const [version, setVersion] = useState(0),
     [updated, setUpdated] = useState<Date>();
   const [transactionOffset, setTransactionOffset] = useState(0);
+  const [revenuePeriod, setRevenuePeriod] = useState<RevenuePeriod>("7days");
   const [transactionStatus, setTransactionStatus] =
     useState<TransactionStatus>("all");
   const [transactionQuery, setTransactionQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
-  const transactionKey = `${transactionStatus}:${appliedQuery}`;
+  const transactionKey = JSON.stringify([
+    transactionStatus,
+    appliedQuery,
+    transactionOffset,
+  ]);
+  const foregroundVersion = useRef<number>(-1);
   const [modal, setModal] = useState<ModalState>(),
     [toast, setToast] = useState("");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all");
 
   useEffect(() => {
-    const changed = () => setView(currentView());
-    window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    const changed = () => {
+      const next = currentView();
+      if (location.pathname !== viewPath(next)) {
+        history.replaceState(null, "", `${viewPath(next)}${location.search}`);
+      }
+      setView(next);
+      setModal(undefined);
+    };
+    changed();
+    window.addEventListener("popstate", changed);
+    return () => window.removeEventListener("popstate", changed);
   }, []);
   useEffect(() => {
     setSearch("");
@@ -135,8 +161,8 @@ export default function App() {
   }, [view]);
   useEffect(() => {
     document.title = authenticated
-      ? `Seller · ${navigation.find((item) => item.id === view)!.label}`
-      : "Bot Manager · Xác minh admin";
+      ? `Seller · ${titleCase(navigation.find((item) => item.id === view)!.label)}`
+      : "Bot Manager · Xác Minh Admin";
   }, [authenticated, view]);
   useEffect(() => {
     if (!toast) return;
@@ -153,6 +179,7 @@ export default function App() {
   }, [transactionQuery, appliedQuery]);
 
   const clearSession = useCallback(() => {
+    foregroundVersion.current = -1;
     setAuthenticated(false);
     setData(undefined);
     setBusy(false);
@@ -160,6 +187,7 @@ export default function App() {
     setModal(undefined);
     setError("");
     setTransactionOffset(0);
+    setRevenuePeriod("7days");
     setTransactionStatus("all");
     setTransactionQuery("");
     setAppliedQuery("");
@@ -234,7 +262,7 @@ export default function App() {
       const options = { signal: controller.signal };
       try {
         const [overview, products, transactions] = await Promise.all([
-          api<Overview>("/overview", options),
+          api<Overview>(`/overview?period=${revenuePeriod}`, options),
           api<{ items: Product[] }>("/products", options),
           api<TransactionsData>(
             `/transactions?offset=${transactionOffset}&status=${transactionStatus}&q=${encodeURIComponent(appliedQuery)}`,
@@ -254,6 +282,7 @@ export default function App() {
           products: products.items,
           transactions,
           transactionKey,
+          transactionOffset,
         });
         setUpdated(new Date());
         setError("");
@@ -297,7 +326,9 @@ export default function App() {
       setError("Mất kết nối mạng. Dữ liệu sẽ tự cập nhật khi kết nối trở lại.");
     }
 
-    void load(true);
+    const foreground = foregroundVersion.current !== version;
+    foregroundVersion.current = version;
+    void load(foreground);
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
     window.addEventListener("offline", offline);
@@ -314,6 +345,7 @@ export default function App() {
   }, [
     authenticated,
     version,
+    revenuePeriod,
     transactionOffset,
     transactionStatus,
     appliedQuery,
@@ -334,9 +366,15 @@ export default function App() {
     refresh();
   }
   function go(next: View) {
-    location.hash = next;
+    if (location.pathname !== viewPath(next) || location.hash) {
+      history.pushState(null, "", `${viewPath(next)}${location.search}`);
+    }
+    setView(next);
+    setModal(undefined);
   }
   const edit = (product: Product) => setModal({ type: "product", product });
+  const remove = (product: Product) =>
+    setModal({ type: "delete-product", product });
   const upload = (product?: Product) =>
     setModal({ type: "import", product, products: data?.products ?? [] });
   async function saveProduct(body: object, id?: number) {
@@ -450,19 +488,30 @@ export default function App() {
             <span className="shop-avatar">B</span>
             <div>
               <strong title="Bot Manager">Bot Manager</strong>
-              <small>Không gian quản trị</small>
             </div>
-            <span className="shop-switch-icon">⌘</span>
           </div>
-          <span className="nav-label">CỬA HÀNG</span>
+          <span className="nav-label">Quản lí</span>
           <nav aria-label="Điều hướng chính">
             {navigation.map(({ id, label, icon: Icon }) => (
               <a
                 key={id}
-                href={`#${id}`}
+                href={viewPath(id)}
+                onClick={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  event.preventDefault();
+                  go(id);
+                }}
                 className={view === id ? "active" : ""}
                 aria-current={view === id ? "page" : undefined}
-                title={label}
+                aria-label={label}
+                title={titleCase(label)}
               >
                 <Icon size={19} />
                 <span className="nav-text">{label}</span>
@@ -496,7 +545,7 @@ export default function App() {
             <button
               onClick={logout}
               className="icon-button"
-              title="Đăng xuất"
+              title="Đăng Xuất"
               aria-label="Đăng xuất"
             >
               <LogOut size={17} />
@@ -505,12 +554,7 @@ export default function App() {
         </aside>
         <div className="workspace-body">
           <header className="topbar">
-            <div className="breadcrumb">
-              <span className="breadcrumb-root">
-                Không gian làm việc <span>/</span>
-              </span>
-              <strong>{page.label}</strong>
-            </div>
+            <strong className="topbar-title">{page.label}</strong>
             <div className="topbar-right">
               <ServerStatus />
               <span className="topbar-divider" />
@@ -527,12 +571,12 @@ export default function App() {
           <main id="main" tabIndex={-1}>
             <div className="page-heading">
               <div>
-                <div className="eyebrow">
-                  {data?.overview.demo_mode
-                    ? "DỮ LIỆU DEMO"
-                    : "CỬA HÀNG CỦA BẠN"}
-                </div>
-                <h1>{page.label}</h1>
+                <h1>
+                  {page.label}{" "}
+                  {data?.overview.demo_mode && (
+                    <span className="pill warning">Dữ liệu demo</span>
+                  )}
+                </h1>
                 <p>{page.description}</p>
               </div>
               <div className="heading-actions">
@@ -563,9 +607,8 @@ export default function App() {
                     description="Kiểm tra kết nối rồi nhấn Làm mới để thử lại."
                   />
                 ) : (
-                  <div className="loading">
-                    <span className="spinner" />
-                    Đang tải dữ liệu cửa hàng…
+                  <div role="status" aria-label="Đang tải dữ liệu cửa hàng">
+                    <Skeleton lines={5} />
                   </div>
                 )
               ) : (
@@ -599,7 +642,12 @@ export default function App() {
                         />
                       </div>
                       <div className="overview-grid">
-                        <RevenueChart daily={data.overview.daily} />
+                        <RevenueChart
+                          daily={data.overview.daily}
+                          chart={data.overview.chart}
+                          period={revenuePeriod}
+                          changePeriod={setRevenuePeriod}
+                        />
                         <section className="panel">
                           <div className="panel-header">
                             <div>
@@ -638,12 +686,7 @@ export default function App() {
                       <section className="panel">
                         <div className="panel-header">
                           <div>
-                            <h2>
-                              Sản phẩm trong cửa hàng{" "}
-                              <span className="ml-2 text-slate-400 text-[10px] font-normal">
-                                {products.length} sản phẩm
-                              </span>
-                            </h2>
+                            <h2>Sản phẩm trong cửa hàng</h2>
                             <p>Theo dõi tồn kho và tình trạng bán hàng.</p>
                           </div>
                           <button
@@ -658,6 +701,7 @@ export default function App() {
                             products={products.slice(0, 5)}
                             edit={edit}
                             upload={upload}
+                            remove={remove}
                           />
                         ) : (
                           <Empty
@@ -753,7 +797,6 @@ export default function App() {
                                 : " trong danh sách"}
                             </p>
                           </div>
-                          <span className="small-chip">Đồng bộ trực tiếp</span>
                         </div>
                         {filtered.length ? (
                           <ProductTable
@@ -762,6 +805,7 @@ export default function App() {
                             showStockUnit={view !== "products"}
                             edit={edit}
                             upload={upload}
+                            remove={remove}
                           />
                         ) : (
                           <Empty
@@ -794,7 +838,7 @@ export default function App() {
                       busy={busy}
                       status={transactionStatus}
                       query={transactionQuery}
-                      offset={transactionOffset}
+                      offset={data.transactionOffset}
                       changeStatus={(status) => {
                         setTransactionStatus(status);
                         setTransactionOffset(0);
@@ -915,6 +959,25 @@ export default function App() {
           close={() => setModal(undefined)}
         />
       )}
+      {modal?.type === "delete-product" && (
+        <DeleteProductForm
+          product={modal.product}
+          close={() => setModal(undefined)}
+          remove={async () => {
+            await api(`/products/${modal.product.id}`, { method: "DELETE" });
+            setData(
+              (current) =>
+                current && {
+                  ...current,
+                  products: current.products.filter(
+                    (p) => p.id !== modal.product.id,
+                  ),
+                },
+            );
+            success("Đã xóa sản phẩm.");
+          }}
+        />
+      )}
       {modal?.type === "import" && (
         <ImportForm
           products={modal.products}
@@ -1004,73 +1067,5 @@ function Setting({ label, value }: { label: string; value: ReactNode }) {
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
-  );
-}
-
-function RevenueChart({ daily }: { daily: Overview["daily"] }) {
-  const [selected, setSelected] = useState<number>();
-  const today = new Date(
-    new Date().toLocaleString("en-US", { timeZone: "Asia/Bangkok" }),
-  );
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(today);
-    date.setDate(date.getDate() - 6 + i);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    return {
-      label: `${date.getDate()}/${date.getMonth() + 1}`,
-      revenue: daily.find((day) => day.day === key)?.revenue ?? 0,
-    };
-  });
-  const max = Math.max(1, ...days.map((day) => day.revenue)),
-    total = days.reduce((sum, day) => sum + day.revenue, 0);
-  return (
-    <section className="panel">
-      <div className="panel-header">
-        <div>
-          <h2>Doanh thu cửa hàng</h2>
-          <p>Hoạt động bán hàng trong 7 ngày gần nhất.</p>
-        </div>
-        <span className="small-chip">7 ngày gần nhất</span>
-      </div>
-      <div className="chart-area">
-        <div className="chart-total">
-          {money(selected === undefined ? total : days[selected].revenue)}
-          <small>
-            {selected === undefined
-              ? "trong 7 ngày"
-              : `ngày ${days[selected].label}`}
-          </small>
-        </div>
-        <div className="revenue-bars" aria-label="Doanh thu theo ngày">
-          {days.map((day, i) => (
-            <button
-              key={day.label}
-              className={`revenue-column ${selected === i ? "selected" : ""}`}
-              onMouseEnter={() => setSelected(i)}
-              onMouseLeave={() => setSelected(undefined)}
-              onFocus={() => setSelected(i)}
-              onBlur={() => setSelected(undefined)}
-              aria-label={`${day.label}: ${money(day.revenue)}`}
-            >
-              <span className="bar-space">
-                <span
-                  className="bar"
-                  style={{
-                    height: `${Math.max(day.revenue ? 4 : 1, (day.revenue / max) * 100)}%`,
-                  }}
-                />
-              </span>
-              <span className="bar-label">{day.label}</span>
-            </button>
-          ))}
-        </div>
-        <div className="chart-caption flex items-center gap-1.5">
-          <span className="dot" />
-          {total
-            ? "Doanh thu từ các đơn đã tạo · Giờ Việt Nam"
-            : "Chưa có doanh thu trong 7 ngày gần nhất"}
-        </div>
-      </div>
-    </section>
   );
 }

@@ -85,12 +85,15 @@ export async function request<T>(
 
 export const money = (value: number) =>
   new Intl.NumberFormat("vi-VN", {
-    style: "currency",
-    currency: "VND",
     maximumFractionDigits: 0,
   }).format(value);
 export const number = (value: number) =>
   new Intl.NumberFormat("vi-VN").format(value);
+export const titleCase = (value: string) =>
+  value.replace(
+    /\p{L}[\p{L}\p{M}\p{N}]*/gu,
+    (word) => word.charAt(0).toLocaleUpperCase("vi-VN") + word.slice(1),
+  );
 export const time = (value: number) =>
   new Date(value * 1000).toLocaleString("vi-VN", {
     timeZone: "Asia/Bangkok",

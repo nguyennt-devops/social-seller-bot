@@ -61,6 +61,7 @@ export default function IssueForm({
   return (
     <Modal
       title={issue.resolution ? "Chi tiết đối soát" : "Đối soát giao dịch"}
+      kicker="Đối soát"
       close={close}
       busy={busy}
     >
@@ -85,11 +86,11 @@ export default function IssueForm({
         </div>
       </div>
       <div className="confirm-amount">
-        <span>SỐ TIỀN THỰC NHẬN</span>
+        <span>Số tiền thực nhận</span>
         <strong>{money(issue.amount)}</strong>
       </div>
       <div className="format-box">
-        <span>NỘI DUNG CHUYỂN KHOẢN</span>
+        <span>Nội dung chuyển khoản</span>
         <code>{issue.content || "Không có nội dung"}</code>
       </div>
       {issue.resolution ? (
@@ -123,7 +124,7 @@ export default function IssueForm({
             </div>
           </div>
           <div className="format-box">
-            <span>GHI CHÚ XỬ LÝ</span>
+            <span>Ghi chú xử lý</span>
             <code>{issue.note}</code>
           </div>
           <div className="modal-footer">
@@ -182,7 +183,7 @@ export default function IssueForm({
                 </div>
                 {target && (
                   <div className="format-box">
-                    <span>KHÁCH HÀNG NHẬN TIỀN</span>
+                    <span>Khách hàng nhận tiền</span>
                     <strong>
                       {target.full_name} · User {target.user_id}
                     </strong>

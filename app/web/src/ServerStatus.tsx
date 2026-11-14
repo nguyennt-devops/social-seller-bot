@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { titleCase } from "./api";
 import "./server-status.css";
 
 type Status = "checking" | "online" | "offline";
@@ -6,6 +7,11 @@ const labels: Record<Status, string> = {
   checking: "Đang kiểm tra server",
   online: "Server đang hoạt động",
   offline: "Mất kết nối server",
+};
+const shortLabels: Record<Status, string> = {
+  checking: "Đang kiểm tra",
+  online: "Đang hoạt động",
+  offline: "Mất kết nối",
 };
 
 export default function ServerStatus() {
@@ -74,9 +80,10 @@ export default function ServerStatus() {
       className={`connection server-status ${status}`}
       role="status"
       aria-label={labels[status]}
-      title={labels[status]}
+      title={titleCase(labels[status])}
     >
       <i aria-hidden="true" />
+      <span className="server-status-text">{shortLabels[status]}</span>
     </span>
   );
 }

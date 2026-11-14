@@ -94,7 +94,7 @@ async function openExceptions(page: Page) {
     }
     throw new Error(`Unexpected request: ${path}`);
   });
-  await page.goto("/admin/#topups");
+  await page.goto("/admin/transactions");
   await expect(
     page.getByRole("heading", { name: "Giao dịch", exact: true }),
   ).toBeVisible();

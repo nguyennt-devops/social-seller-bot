@@ -264,6 +264,9 @@
   th:last-child {
     width: 118px;
   }
+  th.product-actions-heading {
+    width: 166px;
+  }
   .product-cell,
   .product-cell > div {
     min-width: 0;
@@ -449,6 +452,12 @@
   .switch-label {
     min-height: 48px;
     font-size: 14px;
+  }
+  .switch-label input {
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    padding: 0;
   }
   .drop-zone strong {
     font-size: 15px;

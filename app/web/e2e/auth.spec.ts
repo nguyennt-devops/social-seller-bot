@@ -83,7 +83,7 @@ test("Bot Manager blocks access until verified and removes access on rejection",
     return route.fulfill({ json: { items: [], has_more: false } });
   });
 
-  await page.goto("/admin/#products");
+  await page.goto("/admin/products");
   await expect(
     page.getByRole("heading", { name: "Bot Manager", exact: true }),
   ).toBeVisible();
