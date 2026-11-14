@@ -1,0 +1,97 @@
+export interface Product {
+  id: number;
+  name: string;
+  description: string;
+  price: number;
+  active: number;
+  format: string;
+  product_type: string;
+  stock: number;
+}
+export interface Topup {
+  id: number;
+  reference: string;
+  user_id: number;
+  amount: number;
+  created_at: number;
+  expires_at: number;
+}
+export interface PaymentIssue {
+  id: number;
+  external_id: string;
+  amount: number;
+  topup_id: number | null;
+  reference: string | null;
+  reason: string;
+  received_at: number;
+  content: string;
+  gateway: string;
+  account_number: string;
+  transaction_number: string;
+  resolution: "credit" | "dismiss" | null;
+  note: string | null;
+  admin_id: number | null;
+  resolved_at: number | null;
+  resolved_reference: string | null;
+  resolved_user_id: number | null;
+}
+export interface PaymentTarget extends Topup {
+  full_name: string;
+  username: string;
+  status: string;
+}
+export interface Page<T> {
+  items: T[];
+  has_more: boolean;
+}
+export type TransactionStatus =
+  "all" | "success" | "review" | "expired" | "pending" | "closed";
+export interface Transaction {
+  id: string;
+  kind: "topup" | "receipt";
+  reference: string | null;
+  user_id: number | null;
+  full_name: string | null;
+  username: string | null;
+  amount: number;
+  created_at: number;
+  expires_at: number | null;
+  completed_at: number | null;
+  status: Exclude<TransactionStatus, "all">;
+  source: "manual" | "request" | "reconciliation" | "pay2s";
+  reason: string;
+  payment: PaymentIssue | null;
+}
+export interface TransactionsData extends Page<Transaction> {
+  total: number;
+  summary: Record<
+    Exclude<TransactionStatus, "all"> | "total" | "credited_amount",
+    number
+  >;
+}
+export interface Overview {
+  demo_mode?: boolean;
+  admin_id: number;
+  shop_name: string;
+  stats: {
+    products: number;
+    active_products: number;
+    stock: number;
+    pending_topups: number;
+    payment_issues: number;
+    users: number;
+    orders: number;
+    revenue: number;
+  };
+  daily: { day: string; revenue: number; orders: number }[];
+  settings: {
+    environment: string;
+    api_base_url: string;
+    pay2s_enabled: boolean;
+    manual_topups_enabled: boolean;
+    max_concurrent_orders: number;
+    order_max_export_mb: number;
+  };
+}
+export type View =
+  "overview" | "products" | "inventory" | "transactions" | "settings";

@@ -1,0 +1,129 @@
+.auth-screen {
+  min-height: 100dvh;
+  max-width: none;
+  margin: 0;
+  padding: 32px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 27px;
+  background: radial-gradient(
+    ellipse at 50% 10%,
+    #e4efe8 0,
+    #f5f8f5 46%,
+    #f7f8fa 100%
+  );
+}
+.auth-brand .brand-light {
+  display: block;
+  font-size: 10px;
+  line-height: 1;
+}
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 35px;
+  background: white;
+  border: 1px solid #e4ebe6;
+  border-radius: 20px;
+  box-shadow: 0 15px 60px #2446320a;
+}
+.auth-emblem {
+  width: 57px;
+  height: 57px;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  background: #eaf4ee;
+  color: var(--green);
+  margin-bottom: 23px;
+}
+.auth-card .eyebrow {
+  font-size: 10px;
+  color: #779183;
+}
+.auth-card h1 {
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -1px;
+  margin-top: 6px;
+}
+.auth-description {
+  font-size: 13px;
+  line-height: 1.8;
+  color: #7b8981;
+  margin-top: 7px;
+  margin-bottom: 28px;
+}
+.auth-card input {
+  font-size: 16px;
+  min-height: 48px;
+}
+.auth-card input[aria-invalid="true"] {
+  border-color: #cd7972;
+}
+.auth-card .button {
+  min-height: 48px;
+  font-size: 13px;
+  margin-top: 7px;
+}
+.auth-card .button:disabled {
+  cursor: not-allowed;
+}
+.auth-card .field-help {
+  font-size: 12px;
+}
+.auth-error {
+  margin-bottom: 15px;
+  border: 1px solid #f0d6d2;
+  background: #fff6f4;
+  color: #a54f45;
+  border-radius: 9px;
+  padding: 13px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.auth-error strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+.auth-policy {
+  display: flex;
+  gap: 9px;
+  margin-top: 24px;
+  padding-top: 19px;
+  border-top: 1px solid var(--line);
+  color: #8b978f;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.auth-policy svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.auth-footer {
+  text-align: center;
+  color: #8d9a91;
+  font-size: 11px;
+}
+@media (max-width: 480px) {
+  .auth-screen {
+    padding: calc(24px + env(safe-area-inset-top)) 16px
+      calc(24px + env(safe-area-inset-bottom));
+    gap: 22px;
+  }
+  .auth-card {
+    padding: 26px 22px;
+    border-radius: 16px;
+  }
+  .auth-description {
+    margin-bottom: 23px;
+  }
+}
+@media (max-height: 550px) {
+  .auth-screen {
+    justify-content: flex-start;
+  }
+}

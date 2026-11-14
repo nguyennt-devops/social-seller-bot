@@ -1,0 +1,48 @@
+.connection.server-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: #93a2aa;
+}
+.connection.server-status.online {
+  color: #38a67c;
+}
+.connection.server-status.offline {
+  color: #d45e5e;
+}
+.connection.server-status > i {
+  position: relative;
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.server-status.online > i::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  animation: server-ping 1.8s ease-out infinite;
+}
+@keyframes server-ping {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.7;
+  }
+  85%,
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .server-status.online > i::after {
+    animation: none;
+    opacity: 0.3;
+  }
+}
