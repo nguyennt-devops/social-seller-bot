@@ -28,11 +28,43 @@ class SchemaMigrations:
             await self._migrate_quote_quantity(conn)
             await self._init_inventory(conn)
             await self._init_topup_references(conn)
+            await conn.execute(
+                'CREATE INDEX IF NOT EXISTS idx_pay2s_topup ON pay2s_transactions(topup_id)'
+            )
+            await conn.execute(
+                'CREATE INDEX IF NOT EXISTS idx_pay2s_reference ON pay2s_transactions(reference COLLATE NOCASE)'
+            )
             await self._init_topup_expiry(conn)
             await self._init_product_formats(conn)
+            await self._init_product_types(conn)
             await self._init_order_ids(conn)
             await self.database._init_api_keys(conn)
             await conn.commit()
+
+    async def _init_product_types(self, conn: aiosqlite.Connection):
+        product_columns = {
+            row['name']
+            for row in await (await conn.execute('PRAGMA table_info(products)')).fetchall()
+        }
+        if 'product_type' not in product_columns:
+            await conn.execute(
+                "ALTER TABLE products ADD COLUMN product_type TEXT NOT NULL DEFAULT 'default'"
+            )
+        if 'deleted_at' not in product_columns:
+            await conn.execute('ALTER TABLE products ADD COLUMN deleted_at INTEGER')
+        inventory_columns = {
+            row['name']
+            for row in await (await conn.execute('PRAGMA table_info(inventory)')).fetchall()
+        }
+        if 'product_type' not in inventory_columns:
+            await conn.execute(
+                "ALTER TABLE inventory ADD COLUMN product_type TEXT NOT NULL DEFAULT 'default'"
+            )
+            await conn.execute(
+                """UPDATE inventory SET product_type=COALESCE(
+                    (SELECT product_type FROM products WHERE products.id=inventory.product_id),
+                    'default')"""
+            )
 
     async def _init_user_language(self, conn: aiosqlite.Connection):
         columns = {

@@ -7,6 +7,7 @@ from fastapi.security import APIKeyQuery
 
 from app.api.schemas import (
     BalanceResponse,
+    EmailAccountResponse,
     ErrorResponse,
     OrderResponse,
     OrdersResponse,
@@ -17,7 +18,7 @@ from app.api.schemas import (
 from app.api_keys import hash_api_key, valid_api_key
 from app.config import Config
 from app.errors import ShopError
-from app.inventory.models import InventoryAccount
+from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
 from app.orders import OrderLimiter
 from app.storage.database import Database
 
@@ -49,7 +50,17 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
     async def order_response(
         order_id: int | str, principal: Principal, background: BackgroundTasks
     ):
-        row, accounts = await database.order(order_id, principal.user_id)
+        row, accounts = await database.order(
+            order_id, principal.user_id, include_product_type=True
+        )
+        account_payload = [
+            EmailAccountResponse(
+                **{field: account[field] for field in EmailAccountResponse.model_fields}
+            )
+            if 'email' in account['product_type'].casefold()
+            else InventoryAccount(**{field: account[field] for field in INVENTORY_FIELDS})
+            for account in accounts
+        ]
         payload = OrderResponse(
             order_id=row['order_id'],
             product_id=row['product_id'],
@@ -57,7 +68,7 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
             quantity=row['quantity'],
             amount=row['amount'],
             format=row['format'],
-            accounts=[InventoryAccount(**dict(account)) for account in accounts],
+            accounts=account_payload,
         )
         background.add_task(database.mark_delivered, row['id'])
         return payload
@@ -85,7 +96,8 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
         rows = await database.products(limit=-1)
         return {
             'items': [
-                {k: row[k] for k in ('id', 'name', 'price', 'stock', 'format')} for row in rows
+                {k: row[k] for k in ('id', 'name', 'price', 'stock', 'format', 'product_type')}
+                for row in rows
             ]
         }
 

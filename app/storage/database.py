@@ -29,6 +29,7 @@ from app.inventory.formats import (
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
 from app.payments.pay2s import Pay2STransaction
 from app.storage.migrations import SchemaMigrations
+from app.storage.reconciliation import OPEN_ISSUE
 
 
 class Database:
@@ -172,6 +173,35 @@ class Database:
             ).fetchall()
             return [row['message_id'] for row in rows]
 
+    async def schedule_message_deletion(self, chat_id: int, message_id: int, delete_at: int):
+        async with self.connect() as conn:
+            await conn.execute(
+                'INSERT OR REPLACE INTO telegram_expiring_messages VALUES(?,?,?)',
+                (chat_id, message_id, delete_at),
+            )
+            await conn.commit()
+
+    async def expiring_messages(self, now: int):
+        async with self.connect() as conn:
+            return await (
+                await conn.execute(
+                    'SELECT * FROM telegram_expiring_messages WHERE delete_at<=? ORDER BY delete_at LIMIT 100',
+                    (now,),
+                )
+            ).fetchall()
+
+    async def forget_message_deletion(self, chat_id: int, message_id: int):
+        async with self.connect() as conn:
+            await conn.execute(
+                'DELETE FROM telegram_expiring_messages WHERE chat_id=? AND message_id=?',
+                (chat_id, message_id),
+            )
+            await conn.execute(
+                'DELETE FROM telegram_ui_pages WHERE user_id=? AND message_id=?',
+                (chat_id, message_id),
+            )
+            await conn.commit()
+
     async def forget_ui_pages(self, user_id: int, message_ids: list[int]):
         async with self.connect() as conn:
             await conn.executemany(
@@ -188,7 +218,7 @@ class Database:
                         """
                 SELECT p.*, COUNT(i.id) AS stock FROM products p
                 LEFT JOIN inventory i ON i.product_id=p.id AND i.order_id IS NULL
-                WHERE (?=0 OR p.active=1) GROUP BY p.id ORDER BY p.id LIMIT ? OFFSET ?
+                WHERE p.deleted_at IS NULL AND (?=0 OR p.active=1) GROUP BY p.id ORDER BY p.id LIMIT ? OFFSET ?
             """,
                         (int(active_only), limit, offset),
                     )
@@ -202,20 +232,27 @@ class Database:
                     """
                 SELECT p.*, COUNT(i.id) AS stock FROM products p
                 LEFT JOIN inventory i ON i.product_id=p.id AND i.order_id IS NULL
-                WHERE p.id=? GROUP BY p.id
+                WHERE p.id=? AND p.deleted_at IS NULL GROUP BY p.id
             """,
                     (product_id,),
                 )
             ).fetchone()
 
     async def add_product(
-        self, name: str, description: str, price: int, format: str = DEFAULT_PRODUCT_FORMAT
+        self,
+        name: str,
+        description: str,
+        price: int,
+        format: str = DEFAULT_PRODUCT_FORMAT,
+        product_type: str = 'default',
     ):
         if (
             not name.strip()
             or len(name) > 80
             or len(description) > 1000
             or not 1 <= price <= MAX_TOPUP
+            or not product_type.strip()
+            or len(product_type.strip()) > 80
         ):
             raise ShopError(
                 'Tên cần 1–80 ký tự, mô tả tối đa 1.000 ký tự, giá từ 1 đến 10.000.000.'
@@ -226,8 +263,8 @@ class Database:
             raise ShopError(str(exc)) from exc
         async with self.connect() as conn:
             cur = await conn.execute(
-                'INSERT INTO products(name, description, price, format) VALUES(?,?,?,?)',
-                (name.strip(), description, price, format),
+                'INSERT INTO products(name, description, price, format, product_type) VALUES(?,?,?,?,?)',
+                (name.strip(), description, price, format, product_type.strip()),
             )
             if cur.lastrowid is None:
                 raise RuntimeError('Product insert did not return an ID')
@@ -235,7 +272,13 @@ class Database:
             return cur.lastrowid
 
     async def set_product(
-        self, product_id: int, *, price=None, active=None, format: str | None = None
+        self,
+        product_id: int,
+        *,
+        price=None,
+        active=None,
+        format: str | None = None,
+        product_type: str | None = None,
     ):
         if price is not None and not 1 <= price <= MAX_TOPUP:
             raise ShopError('Giá phải từ 1 đến 10.000.000.')
@@ -244,40 +287,76 @@ class Database:
                 format = normalize_format(format)
             except ProductFormatError as exc:
                 raise ShopError(str(exc)) from exc
+        if product_type is not None and (
+            not product_type.strip() or len(product_type.strip()) > 80
+        ):
+            raise ShopError('Product type cần từ 1 đến 80 ký tự.')
         async with self.connect() as conn:
             cur = await conn.execute(
                 """
                 UPDATE products SET price=COALESCE(?, price), active=COALESCE(?, active),
-                    format=COALESCE(?, format) WHERE id=?
+                    format=COALESCE(?, format), product_type=COALESCE(?, product_type)
+                    WHERE id=? AND deleted_at IS NULL
             """,
-                (price, active, format, product_id),
+                (
+                    price,
+                    active,
+                    format,
+                    product_type.strip() if product_type is not None else None,
+                    product_id,
+                ),
             )
             if not cur.rowcount:
                 raise ShopError('Không tìm thấy sản phẩm.')
             await conn.commit()
 
-    async def add_inventory(self, product_id: int, rows: list[InventoryAccount]):
-        product = await self.product(product_id)
-        if product is None:
-            raise ShopError('Không tìm thấy sản phẩm.')
-        try:
-            validate_accounts(
-                product['format'],
-                [dict(zip(INVENTORY_FIELDS, account.values())) for account in rows],
-            )
-        except ProductFormatError as exc:
-            raise ShopError(str(exc)) from exc
+    async def delete_product(self, product_id: int):
+        # Keep delivered stock and order history available to existing customers.
         async with self.connect() as conn:
+            await conn.execute('BEGIN IMMEDIATE')
+            cursor = await conn.execute(
+                'UPDATE products SET active=0, deleted_at=? WHERE id=? AND deleted_at IS NULL',
+                (int(time.time()), product_id),
+            )
+            if not cursor.rowcount:
+                raise ShopError('Không tìm thấy sản phẩm.', 'product_not_found', 404)
+            await conn.commit()
+
+    async def add_inventory(
+        self, product_id: int, rows: list[InventoryAccount], *, expected_format: str | None = None
+    ):
+        async with self.connect() as conn:
+            await conn.execute('BEGIN IMMEDIATE')
+            product = await (
+                await conn.execute(
+                    'SELECT * FROM products WHERE id=? AND deleted_at IS NULL', (product_id,)
+                )
+            ).fetchone()
+            if product is None:
+                raise ShopError('Không tìm thấy sản phẩm.')
+            if expected_format is not None and product['format'] != expected_format:
+                raise ShopError(
+                    'Format đã thay đổi. Vui lòng chọn lại sản phẩm trước khi nhập kho.',
+                    'format_changed',
+                    409,
+                )
+            try:
+                validate_accounts(
+                    product['format'],
+                    [dict(zip(INVENTORY_FIELDS, account.values())) for account in rows],
+                )
+            except ProductFormatError as exc:
+                raise ShopError(str(exc)) from exc
             added = 0
             columns = ', '.join(INVENTORY_FIELDS)
             placeholders = ', '.join('?' for _ in INVENTORY_FIELDS)
             for account in rows:
                 cur = await conn.execute(
                     f"""
-                    INSERT INTO inventory(product_id, {columns}) VALUES(?, {placeholders})
+                    INSERT INTO inventory(product_id, product_type, {columns}) VALUES(?, ?, {placeholders})
                     ON CONFLICT DO NOTHING
                 """,
-                    (product_id, *account.values()),
+                    (product_id, product['product_type'], *account.values()),
                 )
                 added += cur.rowcount
             await conn.commit()
@@ -500,14 +579,22 @@ class Database:
             await conn.commit()
         return credited
 
-    async def payment_issues(self, offset=0, limit=20):
+    async def payment_issues(self, offset=0, limit=20, resolved=False):
         async with self.connect() as conn:
             return list(
                 await (
                     await conn.execute(
-                        """
-                SELECT id, external_id, amount, topup_id, reference, reason, received_at FROM pay2s_transactions
-                WHERE status='review' ORDER BY id DESC LIMIT ? OFFSET ?
+                        f"""
+                SELECT p.id, p.external_id, p.amount, p.topup_id, p.reference,
+                    COALESCE(r.original_reason, p.reason) AS reason, p.received_at,
+                    p.content, p.gateway, p.account_number, p.transaction_number,
+                    r.action AS resolution, r.note, r.admin_id, r.resolved_at,
+                    t.reference AS resolved_reference, t.user_id AS resolved_user_id
+                FROM pay2s_transactions p
+                LEFT JOIN payment_issue_resolutions r ON r.transaction_id=p.id
+                LEFT JOIN topups t ON t.id=r.topup_id
+                WHERE {'r.transaction_id IS NOT NULL' if resolved else 'r.transaction_id IS NULL AND p.id IN (SELECT id FROM pay2s_transactions WHERE ' + OPEN_ISSUE + ')'}
+                ORDER BY {'r.resolved_at DESC,' if resolved else ''} p.id DESC LIMIT ? OFFSET ?
             """,
                         (limit, offset),
                     )
@@ -569,7 +656,9 @@ class Database:
         if quote['expires_at'] <= int(time.time()):
             raise ShopError('Đã hết thời gian xác nhận. Vui lòng chọn lại sản phẩm.')
         p = await (
-            await conn.execute('SELECT * FROM products WHERE id=?', (quote['product_id'],))
+            await conn.execute(
+                'SELECT * FROM products WHERE id=? AND deleted_at IS NULL', (quote['product_id'],)
+            )
         ).fetchone()
         if p is None or not p['active'] or p['price'] != quote['unit_price']:
             raise ShopError('Sản phẩm đã thay đổi. Vui lòng chọn lại để xem giá mới.')
@@ -686,6 +775,48 @@ class Database:
                 raise ShopError('API key không hợp lệ.', 'invalid_api_key', 401)
             return row
 
+    async def create_admin_session(
+        self,
+        session_hash: str,
+        user_id: int,
+        key_hash: str,
+        expires_at: int,
+        previous_hash: str | None = None,
+    ):
+        async with self.connect() as conn:
+            await conn.execute(
+                'DELETE FROM admin_web_sessions WHERE expires_at<=? OR session_hash=?',
+                (int(time.time()), previous_hash),
+            )
+            await conn.execute(
+                'INSERT INTO admin_web_sessions VALUES(?,?,?,?)',
+                (session_hash, user_id, key_hash, expires_at),
+            )
+            await conn.commit()
+
+    async def admin_session_user(self, session_hash: str):
+        async with self.connect() as conn:
+            row = await (
+                await conn.execute(
+                    """SELECT s.user_id FROM admin_web_sessions s
+                JOIN api_keys k ON k.user_id=s.user_id AND k.key_hash=s.key_hash
+                WHERE s.session_hash=? AND s.expires_at>?""",
+                    (session_hash, int(time.time())),
+                )
+            ).fetchone()
+            if row is None:
+                raise ShopError(
+                    'Phiên quản trị đã hết hạn. Vui lòng đăng nhập lại.', 'invalid_session', 401
+                )
+            return row['user_id']
+
+    async def delete_admin_session(self, session_hash: str):
+        async with self.connect() as conn:
+            await conn.execute(
+                'DELETE FROM admin_web_sessions WHERE session_hash=?', (session_hash,)
+            )
+            await conn.commit()
+
     async def api_checkout(
         self, key_hash: str, product_id: int, quantity: int, max_unit_price: int | None = None
     ):
@@ -703,7 +834,10 @@ class Database:
                 raise ShopError('API key không hợp lệ.', 'invalid_api_key', 401)
             user_id = key['user_id']
             product = await (
-                await conn.execute('SELECT * FROM products WHERE id=? AND active=1', (product_id,))
+                await conn.execute(
+                    'SELECT * FROM products WHERE id=? AND active=1 AND deleted_at IS NULL',
+                    (product_id,),
+                )
             ).fetchone()
             if product is None:
                 raise ShopError('Sản phẩm không tồn tại hoặc ngừng bán.', 'product_not_found', 404)
@@ -751,13 +885,14 @@ class Database:
                 raise ShopError('Không tìm thấy đơn hàng của bạn.', 'order_not_found', 404)
             return row
 
-    async def order(self, order_id: int | str, user_id: int):
+    async def order(self, order_id: int | str, user_id: int, *, include_product_type: bool = False):
         row = await self.order_info(order_id, user_id)
+        columns = (*INVENTORY_FIELDS, 'product_type') if include_product_type else INVENTORY_FIELDS
         async with self.connect() as conn:
             items = list(
                 await (
                     await conn.execute(
-                        f'SELECT {", ".join(INVENTORY_FIELDS)} FROM inventory WHERE order_id=? ORDER BY id',
+                        f'SELECT {", ".join(columns)} FROM inventory WHERE order_id=? ORDER BY id',
                         (row['id'],),
                     )
                 ).fetchall()

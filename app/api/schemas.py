@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.inventory.models import InventoryAccount
 
@@ -32,6 +32,7 @@ class ProductResponse(BaseModel):
     price: int = Field(description='Giá mỗi tài khoản (VND).')
     stock: int = Field(description='Số lượng còn bán.')
     format: str = Field(description='Thứ tự thông tin trong file TXT.')
+    product_type: str = Field(description='Loại sản phẩm.')
 
 
 class ProductsResponse(BaseModel):
@@ -53,9 +54,22 @@ class OrderSummaryResponse(BaseModel):
     amount: int = Field(description='Số tiền đã thanh toán (VND).')
 
 
+class EmailAccountResponse(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    email: str
+    email_password: str
+    refresh_token: str
+    client_id: str
+    email_recovery: str
+    recovery_password: str | None
+
+
 class OrderResponse(OrderSummaryResponse):
     format: str = Field(description='Thứ tự thông tin trong file TXT của đơn.')
-    accounts: list[InventoryAccount] = Field(description='Thông tin tài khoản đã mua.')
+    accounts: list[EmailAccountResponse | InventoryAccount] = Field(
+        description='Loại chứa email trả 6 trường email; loại khác trả đủ 9 trường tài khoản.'
+    )
 
 
 class OrdersResponse(BaseModel):

@@ -17,13 +17,22 @@ CREATE TABLE IF NOT EXISTS products (
     name TEXT NOT NULL,
     description TEXT NOT NULL,
     price INTEGER NOT NULL CHECK(price > 0),
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    product_type TEXT NOT NULL DEFAULT 'default'
 );
 CREATE TABLE IF NOT EXISTS telegram_ui_pages (
     user_id INTEGER NOT NULL REFERENCES users(user_id),
     message_id INTEGER NOT NULL,
     PRIMARY KEY(user_id, message_id)
 );
+CREATE TABLE IF NOT EXISTS admin_web_sessions (
+    session_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(user_id),
+    key_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_session_expiry ON admin_web_sessions(expires_at);
 CREATE TABLE IF NOT EXISTS quotes (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(user_id),
@@ -32,6 +41,13 @@ CREATE TABLE IF NOT EXISTS quotes (
     unit_price INTEGER NOT NULL,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS telegram_expiring_messages (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    delete_at INTEGER NOT NULL,
+    PRIMARY KEY(chat_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_message_expiry ON telegram_expiring_messages(delete_at);
 CREATE TABLE IF NOT EXISTS order_processing (
     user_id INTEGER PRIMARY KEY,
     token TEXT NOT NULL UNIQUE,
@@ -89,6 +105,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_pay2s_checksum ON pay2s_transactions(check
     WHERE checksum IS NOT NULL AND checksum <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pay2s_credited_topup ON pay2s_transactions(topup_id)
     WHERE status='credited';
+CREATE TABLE IF NOT EXISTS payment_issue_resolutions (
+    transaction_id INTEGER PRIMARY KEY REFERENCES pay2s_transactions(id),
+    action TEXT NOT NULL CHECK(action IN ('credit', 'dismiss')),
+    topup_id INTEGER REFERENCES topups(id),
+    original_reason TEXT NOT NULL,
+    note TEXT NOT NULL,
+    admin_id INTEGER NOT NULL REFERENCES users(user_id),
+    resolved_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_topups_pending ON topups(status, user_id);
 """
@@ -97,6 +122,7 @@ INVENTORY_CREATE_SQL = """
     CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_id INTEGER NOT NULL REFERENCES products(id),
+        product_type TEXT NOT NULL DEFAULT 'default',
         username TEXT NOT NULL DEFAULT '',
         password TEXT NOT NULL DEFAULT '',
         two_fa TEXT NOT NULL DEFAULT '',
