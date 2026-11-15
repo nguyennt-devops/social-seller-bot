@@ -33,14 +33,22 @@ class Config:
     pay2s_webhook_enabled: bool = False
     pay2s_webhook_token: str = ''
     pay2s_gateway: str = ''
+    usdt_bep20_enabled: bool = False
+    usdt_bep20_wallet: str = ''
+    usdt_vnd_rate: int = 25500
+    usdt_poll_interval: int = 5
     max_concurrent_orders: int = 1
     order_processing_timeout: int = 300
     order_max_export_mb: int = 40
     order_zip_threshold_mb: int = 10
 
     @property
-    def topups_enabled(self):
+    def bank_topups_enabled(self):
         return self.manual_topups_enabled or self.pay2s_webhook_enabled
+
+    @property
+    def topups_enabled(self):
+        return self.bank_topups_enabled or self.usdt_bep20_enabled
 
     @property
     def support(self):
@@ -168,6 +176,26 @@ def load_config() -> Config:
             )
         if not api_enabled:
             raise ValueError('Bật Pay2S cần API_ENABLED=true để nhận webhook.')
+    usdt_enabled = os.getenv('USDT_BEP20_ENABLED', 'false').lower() == 'true'
+    usdt_wallet = os.getenv('USDT_BEP20_WALLET', '').strip()
+    if usdt_wallet and (
+        len(usdt_wallet) != 42
+        or not usdt_wallet.startswith('0x')
+        or any(ch not in '0123456789abcdefABCDEF' for ch in usdt_wallet[2:])
+    ):
+        raise ValueError('USDT_BEP20_WALLET phải là địa chỉ ví BEP-20 hợp lệ (0x + 40 ký tự hex).')
+    try:
+        usdt_rate = int(os.getenv('USDT_VND_RATE', str(Config.usdt_vnd_rate)))
+    except ValueError as exc:
+        raise ValueError('USDT_VND_RATE phải là số nguyên dương.') from exc
+    if not 1000 <= usdt_rate <= 1_000_000:
+        raise ValueError('USDT_VND_RATE phải từ 1000 đến 1000000.')
+    try:
+        usdt_interval = int(os.getenv('USDT_POLL_INTERVAL', str(Config.usdt_poll_interval)))
+    except ValueError as exc:
+        raise ValueError('USDT_POLL_INTERVAL phải là số nguyên dương.') from exc
+    if not 2 <= usdt_interval <= 300:
+        raise ValueError('USDT_POLL_INTERVAL phải từ 2 đến 300 giây.')
     order_settings = {}
     for field, minimum, maximum in (
         ('max_concurrent_orders', 1, 8),
@@ -205,5 +233,9 @@ def load_config() -> Config:
         pay2s_webhook_enabled=pay2s_enabled,
         pay2s_webhook_token=pay2s_token,
         pay2s_gateway=pay2s_gateway,
+        usdt_bep20_enabled=usdt_enabled,
+        usdt_bep20_wallet=usdt_wallet.lower(),
+        usdt_vnd_rate=usdt_rate,
+        usdt_poll_interval=usdt_interval,
         **order_settings,
     )

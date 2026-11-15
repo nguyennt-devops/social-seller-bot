@@ -109,6 +109,7 @@ class ReferenceDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.db.connect() as conn:
             await conn.execute('DROP INDEX idx_topups_reference')
             await conn.execute('ALTER TABLE topups DROP COLUMN reference')
+            await conn.execute('DROP INDEX idx_pay2s_reference')
             await conn.execute('ALTER TABLE pay2s_transactions DROP COLUMN reference')
             await conn.commit()
         reopened = Database(self.db.path)

@@ -39,7 +39,9 @@ LEDGER = """WITH ledger AS (
         CASE WHEN p.status='credited' THEN 'success'
             WHEN p.status='review' OR (p.status='ignored' AND p.reason='missing_reference')
             THEN 'review' ELSE 'closed' END,
-        CASE WHEN r.action='credit' THEN 'reconciliation' ELSE 'pay2s' END,
+        CASE WHEN r.action='credit' THEN 'reconciliation'
+             WHEN p.gateway='USDT_BEP20' THEN 'usdt_bep20'
+             ELSE 'pay2s' END,
         COALESCE(r.original_reason, p.reason), p.id
     FROM pay2s_transactions p
     LEFT JOIN payment_issue_resolutions r ON r.transaction_id=p.id

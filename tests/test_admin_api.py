@@ -56,6 +56,17 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                 },
             ),
             ('POST', '/topups/1/decision', {'approve': True}),
+            (
+                'PATCH',
+                '/settings/bank',
+                {
+                    'bank_name': 'ACB',
+                    'bank_account': '0012345',
+                    'bank_owner': 'SHOP',
+                    'pay2s_gateway': 'ACB',
+                    'bank_topups_enabled': True,
+                },
+            ),
         ]
         for method, path, body in operations:
             for headers, expected in (
@@ -96,6 +107,68 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(response.status_code, 401)
+
+    async def test_bank_settings_persist_and_do_not_overwrite_usdt(self):
+        body = {
+            'bank_name': ' ACB ',
+            'bank_account': '0012345',
+            'bank_owner': ' SHOP OWNER ',
+            'pay2s_gateway': 'acb',
+            'bank_topups_enabled': True,
+        }
+        response = await self.client.patch('/api/admin/settings/bank', json=body, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        settings = response.json()
+        self.assertEqual(settings['bank_account'], '0012345')
+        self.assertEqual(settings['pay2s_gateway'], 'ACB')
+        self.assertEqual(settings['bank_owner'], 'SHOP OWNER')
+        self.assertTrue(settings['bank_topups_enabled'])
+        await self.client.patch(
+            '/api/admin/settings',
+            headers=self.auth,
+            json={
+                'usdt_vnd_rate': 27000,
+                'usdt_bep20_wallet': '0x' + '1' * 40,
+                'usdt_bep20_enabled': True,
+            },
+        )
+        overview = (await self.client.get('/api/admin/overview', headers=self.auth)).json()
+        self.assertEqual(overview['settings']['bank_account'], '0012345')
+        self.assertEqual(overview['settings']['usdt_vnd_rate'], 27000)
+        restarted = Database(self.db.path)
+        self.assertEqual((await restarted.payment_settings(self.cfg))['bank_account'], '0012345')
+        self.assertNotIn('pay2s_webhook_token', overview['settings'])
+
+    async def test_bank_settings_validate_before_writing(self):
+        valid = {
+            'bank_name': 'ACB',
+            'bank_account': '0012345',
+            'bank_owner': 'SHOP',
+            'pay2s_gateway': 'ACB',
+            'bank_topups_enabled': True,
+        }
+        for changes in (
+            {'bank_account': ''},
+            {'bank_owner': '  '},
+            {'pay2s_gateway': ''},
+            {'bank_account': '123 456'},
+            {'bank_topups_enabled': 'true'},
+            {'pay2s_webhook_token': 'must-not-be-accepted'},
+        ):
+            response = await self.client.patch(
+                '/api/admin/settings/bank',
+                json={**valid, **changes},
+                headers=self.auth,
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertNotIn('bank_account', await self.db.get_settings())
+        response = await self.client.patch(
+            '/api/admin/settings/bank',
+            json={**valid, 'bank_topups_enabled': False},
+            headers=self.auth,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse((await self.db.payment_settings(self.cfg))['bank_topups_enabled'])
 
     async def test_verify_rejects_admin_after_key_revocation(self):
         async with self.db.connect() as conn:
@@ -212,30 +285,60 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ShopError):
             await self.db.set_product(self.pid, active=True)
         self.assertGreaterEqual((await self.upload(b'new@example.com|pw')).status_code, 400)
-        purchase = await self.client.get('/api/buy', params={
-            'api_key': self.keys[1], 'product_id': self.pid, 'quantity': 1,
-        })
+        purchase = await self.client.get(
+            '/api/buy',
+            params={
+                'api_key': self.keys[1],
+                'product_id': self.pid,
+                'quantity': 1,
+            },
+        )
         self.assertEqual(purchase.status_code, 404)
         self.assertEqual((await self.db.user(1))['balance'], balance)
         stats = (await self.client.get('/api/admin/overview', headers=self.auth)).json()['stats']
         self.assertEqual((stats['products'], stats['active_products'], stats['stock']), (0, 0, 0))
         self.assertEqual((stats['orders'], stats['revenue']), (1, 25000))
         async with self.db.connect() as conn:
-            self.assertEqual((await (await conn.execute('SELECT COUNT(*) FROM inventory')).fetchone())[0], 2)
+            self.assertEqual(
+                (await (await conn.execute('SELECT COUNT(*) FROM inventory')).fetchone())[0], 2
+            )
             self.assertEqual(await (await conn.execute('PRAGMA foreign_key_check')).fetchall(), [])
-        self.assertEqual((await self.client.delete(f'/api/admin/products/{self.pid}', headers=self.auth)).status_code, 404)
+        self.assertEqual(
+            (
+                await self.client.delete(f'/api/admin/products/{self.pid}', headers=self.auth)
+            ).status_code,
+            404,
+        )
 
     async def test_delete_requires_csrf_header_for_cookie_session(self):
         await self.client.post('/api/admin/auth/verify', headers=self.auth)
         path = f'/api/admin/products/{self.pid}'
         self.assertEqual((await self.client.delete(path)).status_code, 403)
-        self.assertEqual((await self.client.delete(path, headers={
-            'X-Bot-Manager-Request': '1', 'Origin': 'https://different.example',
-        })).status_code, 403)
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    path,
+                    headers={
+                        'X-Bot-Manager-Request': '1',
+                        'Origin': 'https://different.example',
+                    },
+                )
+            ).status_code,
+            403,
+        )
         self.assertIsNotNone(await self.db.product(self.pid))
-        self.assertEqual((await self.client.delete(path, headers={
-            'X-Bot-Manager-Request': '1', 'Origin': 'http://test',
-        })).status_code, 204)
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    path,
+                    headers={
+                        'X-Bot-Manager-Request': '1',
+                        'Origin': 'http://test',
+                    },
+                )
+            ).status_code,
+            204,
+        )
 
     async def test_existing_database_gains_deletion_field_without_losing_products(self):
         async with self.db.connect() as conn:
@@ -326,7 +429,9 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_overview_revenue_periods_and_invalid_period(self):
         for period, count in [('12months', 12), ('7days', 7), ('24hours', 24)]:
-            response = await self.client.get('/api/admin/overview', params={'period': period}, headers=self.auth)
+            response = await self.client.get(
+                '/api/admin/overview', params={'period': period}, headers=self.auth
+            )
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertEqual(body['chart']['period'], period)

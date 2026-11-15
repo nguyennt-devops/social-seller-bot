@@ -153,7 +153,7 @@ Khi khởi động lại bot, database kho cũ được tự chuyển trong mộ
 
 Đã có endpoint nhận **Webhook người dùng Pay2S**: `POST /api/webhooks/pay2s`, xác thực bằng token Hook qua header Bearer. Giao dịch tiền vào khớp tài khoản, ngân hàng, mã nạp và số tiền sẽ được tự cộng ví một lần. Hướng dẫn cấu hình: [Pay2S Webhook](docs/PAY2S_WEBHOOK.md).
 
-Mặc định `PAY2S_WEBHOOK_ENABLED=false` và `MANUAL_TOPUPS_ENABLED=false`: chưa mở nhận nạp thật. Để bật Pay2S, điền token Hook, ngân hàng/tài khoản nhận và domain HTTPS theo tài liệu. Màn hình nạp nhúng ảnh từ API VietQR Pay2S, điền sẵn số tiền và mã nạp; không có nút mở link thanh toán. Yêu cầu có hạn 10 phút từ lúc tạo; giao dịch được nhận sau hạn chuyển sang chờ đối soát, không tự cộng ví. Chưa tích hợp Collection Link, IPN thanh toán hoặc OAuth của Pay2S.
+Mặc định `PAY2S_WEBHOOK_ENABLED=false` và `MANUAL_TOPUPS_ENABLED=false`: chưa mở nhận nạp thật. Để bật Pay2S, điền token Hook, ngân hàng/tài khoản nhận và domain HTTPS theo tài liệu. Màn hình nạp nhúng ảnh từ API VietQR Pay2S, điền sẵn số tiền và mã nạp; không có nút mở link thanh toán. Yêu cầu có hạn 5 phút từ lúc tạo; giao dịch được nhận sau hạn chuyển sang chờ đối soát, không tự cộng ví. Chưa tích hợp Collection Link, IPN thanh toán hoặc OAuth của Pay2S.
 
 Có thể dùng riêng chế độ duyệt thủ công trong `.env`, rồi khởi động lại:
 

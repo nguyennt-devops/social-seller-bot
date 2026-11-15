@@ -1,5 +1,24 @@
 # Trang quản trị web
 
+## Cấu hình nạp ngân hàng
+
+Vào **Cấu hình → Cấu hình nạp ngân hàng** để chỉnh tên ngân hàng, số tài khoản,
+tên chủ tài khoản, mã ngân hàng/Pay2S và bật/tắt tạo yêu cầu nạp ngân hàng mới.
+Có bản xem trước và nút lưu riêng. Thông tin lưu trong database, được ưu tiên
+so với cấu hình môi trường và áp dụng ngay cho bot, QR và đối soát webhook.
+
+API dành cho quản trị viên: `PATCH /api/admin/settings/bank`. Khi bật nhận nạp
+phải điền đủ bốn trường thông tin. Số tài khoản là chuỗi để giữ số 0 đầu.
+Token webhook vẫn nằm trong cấu hình dịch vụ và không được gửi ra web.
+
+Mỗi yêu cầu lưu tài khoản nhận và mã ngân hàng tại lúc tạo. Đổi cấu hình tạo
+yêu cầu mới với thông tin mới; yêu cầu đã phát hành giữ tài khoản nhận cũ cho
+đối soát và không bị gia hạn. Tắt nhận nạp chỉ ngăn tạo yêu cầu mới, không chặn
+webhook đối soát các yêu cầu đã phát hành. Lịch sử giao dịch vẫn được giữ.
+
+Pay2S xác nhận tự động khi đã cấu hình webhook và kết nối tài khoản nhận trên
+Pay2S. Nếu webhook chưa bật, quản trị viên đối soát và duyệt nạp thủ công.
+
 Giao diện tiếng Việt viết bằng React, TypeScript và Tailwind CSS, build bằng Vite.
 FastAPI phục vụ bản build tại `/admin`, dùng chung database và các hàm nghiệp vụ với bot.
 Các trang dùng URL `/admin/overview`, `/admin/products`, `/admin/inventory`,

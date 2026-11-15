@@ -13,6 +13,7 @@ from aiogram.types import LinkPreviewOptions
 from app.api.application import create_app
 from app.config import load_config
 from app.i18n import tr, using_language
+from app.payments.usdt_bep20 import UsdtBep20Watcher
 from app.storage.database import Database
 from app.telegram.commands import setup_commands
 from app.telegram.shop import Shop
@@ -23,9 +24,6 @@ log = logging.getLogger(__name__)
 
 async def start_services(bot: Bot, shop: Shop):
     dispatcher = shop.dispatcher()
-    if not shop.cfg.api_enabled:
-        await dispatcher.start_polling(bot, close_bot_session=False)
-        return
 
     async def notify_topup(user_id: int, amount: int, reference: str):
         user = await shop.db.user(user_id)
@@ -40,6 +38,21 @@ async def start_services(bot: Bot, shop: Shop):
                 ),
             )
             await shop.db.remember_ui_page(user_id, message.message_id)
+
+    usdt_watcher = UsdtBep20Watcher(
+        shop.cfg,
+        shop.db,
+        notify_topup=notify_topup,
+        interval=float(shop.cfg.usdt_poll_interval),
+    )
+
+    if not shop.cfg.api_enabled:
+        await usdt_watcher.start()
+        try:
+            await dispatcher.start_polling(bot, close_bot_session=False)
+        finally:
+            await usdt_watcher.stop()
+        return
 
     async def notify_topup_decision(user_id: int, amount: int, reference: str, approve: bool):
         user = await shop.db.user(user_id)
@@ -74,6 +87,7 @@ async def start_services(bot: Bot, shop: Shop):
                 raise RuntimeError('API failed to start')
             await asyncio.sleep(0.05)
         log.info('API ready at %s', shop.cfg.api_base_url)
+        await usdt_watcher.start()
         polling_task = asyncio.create_task(
             dispatcher.start_polling(
                 bot,
@@ -86,6 +100,7 @@ async def start_services(bot: Bot, shop: Shop):
         for task in done:
             await task
     finally:
+        await usdt_watcher.stop()
         server.should_exit = True
         if polling_task is not None:
             polling_task.cancel()

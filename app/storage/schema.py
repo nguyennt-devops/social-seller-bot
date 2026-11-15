@@ -70,12 +70,23 @@ CREATE TABLE IF NOT EXISTS topups (
     reference TEXT,
     user_id INTEGER NOT NULL REFERENCES users(user_id),
     amount INTEGER NOT NULL CHECK(amount BETWEEN 10000 AND 10000000),
+    method TEXT NOT NULL DEFAULT 'bank',
+    usdt_amount TEXT,
+    exchange_rate INTEGER,
+    usdt_wallet TEXT,
+    bank_account TEXT,
+    bank_gateway TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK(status IN ('pending', 'approved', 'rejected', 'expired')),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     processed_at INTEGER,
     processed_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS api_keys (
     user_id INTEGER PRIMARY KEY REFERENCES users(user_id),

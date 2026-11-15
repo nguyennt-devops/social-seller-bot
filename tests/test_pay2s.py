@@ -72,6 +72,59 @@ class Pay2STests(unittest.IsolatedAsyncioTestCase):
                 await conn.execute('SELECT * FROM pay2s_transactions ORDER BY id DESC LIMIT 1')
             ).fetchone()
 
+    async def test_webhook_uses_saved_bank_and_preserves_previously_issued_account(self):
+        await self.db.set_bank_settings(
+            {
+                'bank_name': 'MB Bank',
+                'bank_account': '0099999',
+                'bank_owner': 'NEW OWNER',
+                'pay2s_gateway': 'MB',
+                'bank_topups_enabled': 'true',
+            },
+            await self.db.payment_settings(self.cfg),
+        )
+        new = await self.db.create_topup(
+            2,
+            30000,
+            bank_account='0099999',
+            bank_gateway='MB',
+        )
+        response = await self.post(
+            [
+                self.transaction(),
+                self.transaction(
+                    id=10002,
+                    transactionNumber='BANK-NEW-2',
+                    checksum='new-bank-2',
+                    accountNumber='0099999',
+                    gateway='MB',
+                    transferAmount=30000,
+                    content=new['reference'],
+                ),
+            ]
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual((await self.db.user(2))['balance'], 30000)
+        await self.post()
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+
+    async def test_wrong_account_does_not_credit_a_saved_bank_request(self):
+        new = await self.db.create_topup(2, 30000, bank_account='0099999', bank_gateway='MB')
+        response = await self.post(
+            [
+                self.transaction(
+                    accountNumber='00123456789',
+                    gateway='ACB',
+                    transferAmount=30000,
+                    content=new['reference'],
+                )
+            ]
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((await self.db.user(2))['balance'], 0)
+        self.assertEqual((await self.receipt())['reason'], 'wrong_destination')
+
     async def test_authenticated_incoming_transaction_credits_wallet_and_notifies_after_commit(
         self,
     ):

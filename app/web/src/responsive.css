@@ -2,9 +2,6 @@
 .action-label {
   display: none;
 }
-.topbar-title {
-  min-width: 0;
-}
 
 @media (max-width: 1024px) {
   .table-wrap {
@@ -258,9 +255,6 @@
   .topbar-divider,
   .today {
     display: none;
-  }
-  .topbar-title {
-    font-size: 12px;
   }
   .topbar-right {
     flex-shrink: 0;

@@ -9,7 +9,7 @@ import aiohttp
 from aiohttp import web
 from PIL import Image
 
-from app.payments.qr import PaymentQRError, extract_qr_image, frame_qr_image, generate_payment_qr
+from app.payments.qr import PaymentQRError, extract_qr_image, frame_qr_image, generate_bank_qr
 
 # A plain QR from Pay2S's documented demo account; tests never contact Pay2S.
 PNG = (Path(__file__).parent / 'fixtures' / 'pay2s-qr-plain.png').read_bytes()
@@ -83,7 +83,7 @@ class Pay2SQRClientTests(unittest.IsolatedAsyncioTestCase):
         await self.runner.cleanup()
 
     async def generate(self):
-        return await generate_payment_qr('0012345', 'SHOP', 'ACB', 20000, 'A1B2C3D4E5F6G')
+        return await generate_bank_qr('0012345', 'SHOP', 'ACB', 20000, 'A1B2C3D4E5F6G')
 
     async def test_request_contract_and_no_authorization(self):
         self.assertEqual(await self.generate(), frame_qr_image(PNG))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import aiosqlite
@@ -16,6 +17,7 @@ from app.constants import (
     ORDER_BATCH_SIZE,
     QUOTE_TTL_SECONDS,
     TOPUP_TTL_SECONDS,
+    USDT_TOPUP_GRACE_SECONDS,
 )
 from app.errors import ShopError
 from app.i18n import LANGUAGES
@@ -28,8 +30,17 @@ from app.inventory.formats import (
 )
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
 from app.payments.pay2s import Pay2STransaction
+from app.payments.usdt_bep20 import (
+    USDT_AMOUNT_SCALE,
+    USDT_AMOUNT_SLOTS,
+    UsdtTransfer,
+    format_usdt_units,
+    parse_usdt_units,
+    valid_bep20_address,
+)
 from app.storage.migrations import SchemaMigrations
 from app.storage.reconciliation import OPEN_ISSUE
+from app.storage.usdt import apply_usdt_transfers
 
 
 class Database:
@@ -362,9 +373,115 @@ class Database:
             await conn.commit()
             return added, len(rows) - added
 
-    async def create_topup(self, user_id: int, amount: int):
+    async def get_setting(self, key: str, default: str = '') -> str:
+        async with self.connect() as conn:
+            row = await (
+                await conn.execute('SELECT value FROM settings WHERE key=?', (key,))
+            ).fetchone()
+            return str(row['value']) if row is not None else default
+
+    async def get_settings(self) -> dict[str, str]:
+        async with self.connect() as conn:
+            rows = await (await conn.execute('SELECT key, value FROM settings')).fetchall()
+            return {str(row['key']): str(row['value']) for row in rows}
+
+    async def set_settings(self, updates: dict[str, str]) -> dict[str, str]:
+        stamp = int(time.time())
+        async with self.connect() as conn:
+            await conn.execute('BEGIN IMMEDIATE')
+            for key, value in updates.items():
+                await conn.execute(
+                    """INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                    (key, str(value), stamp),
+                )
+            await conn.commit()
+        return await self.get_settings()
+
+    async def payment_settings(self, cfg) -> dict:
+        stored = await self.get_settings()
+        raw_rate = stored.get('usdt_vnd_rate', '').strip()
+        try:
+            rate = int(raw_rate)
+            if not 1000 <= rate <= 1_000_000:
+                rate = cfg.usdt_vnd_rate
+        except ValueError:
+            rate = cfg.usdt_vnd_rate
+        wallet = stored.get('usdt_bep20_wallet', '').strip() or cfg.usdt_bep20_wallet
+        if wallet and not valid_bep20_address(wallet):
+            wallet = cfg.usdt_bep20_wallet if valid_bep20_address(cfg.usdt_bep20_wallet) else ''
+        raw_enabled = stored.get('usdt_bep20_enabled')
+        if raw_enabled is not None:
+            usdt_enabled = raw_enabled.strip().lower() == 'true'
+        else:
+            usdt_enabled = cfg.usdt_bep20_enabled
+        usdt_ready = bool(usdt_enabled and wallet)
+        bank_enabled = (
+            stored.get('bank_topups_enabled', str(cfg.bank_topups_enabled)).lower() == 'true'
+        )
+        return {
+            'bank_name': stored.get('bank_name', cfg.bank_name).strip(),
+            'bank_account': stored.get('bank_account', cfg.bank_account).strip(),
+            'bank_owner': stored.get('bank_owner', cfg.bank_owner).strip(),
+            'pay2s_gateway': stored.get('pay2s_gateway', cfg.pay2s_gateway).strip().upper(),
+            'usdt_vnd_rate': rate,
+            'usdt_bep20_wallet': wallet.lower() if wallet else '',
+            'usdt_bep20_enabled': usdt_enabled,
+            'usdt_topups_enabled': usdt_ready,
+            'bank_topups_enabled': bank_enabled,
+            'topups_enabled': bank_enabled or usdt_ready,
+        }
+
+    async def set_bank_settings(self, updates: dict, current: dict):
+        """Preserve issued receiving details before replacing the active bank settings."""
+        stamp = int(time.time())
+        async with self.connect() as conn:
+            await conn.execute('BEGIN IMMEDIATE')
+            await conn.execute(
+                """UPDATE topups SET
+                bank_account=CASE WHEN COALESCE(bank_account,'')='' THEN ? ELSE bank_account END,
+                bank_gateway=CASE WHEN COALESCE(bank_gateway,'')='' THEN ? ELSE bank_gateway END
+                WHERE method='bank' AND status IN ('pending','expired')""",
+                (current['bank_account'], current['pay2s_gateway'] or current['bank_name']),
+            )
+            for key, value in updates.items():
+                await conn.execute(
+                    """INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                    (key, str(value), stamp),
+                )
+            await conn.commit()
+
+    async def bank_config(self, cfg):
+        """Resolve persisted receiving details while keeping secrets in environment config."""
+        settings = await self.payment_settings(cfg)
+        return replace(
+            cfg,
+            **{
+                key: settings[key]
+                for key in (
+                    'bank_name',
+                    'bank_account',
+                    'bank_owner',
+                    'pay2s_gateway',
+                )
+            },
+        )
+
+    async def create_topup(
+        self,
+        user_id: int,
+        amount: int,
+        method: str = 'bank',
+        exchange_rate: int | None = None,
+        wallet: str = '',
+        bank_account: str = '',
+        bank_gateway: str = '',
+    ):
         if not MIN_TOPUP <= amount <= MAX_TOPUP:
             raise ShopError('Số tiền nạp phải từ 10.000 đến 10.000.000.')
+        if method not in ('bank', 'usdt_bep20'):
+            raise ShopError('Phương thức nạp tiền không hợp lệ.')
         async with self.connect() as conn:
             await conn.execute('BEGIN IMMEDIATE')
             stamp = int(time.time())
@@ -372,9 +489,20 @@ class Database:
             existing = await (
                 await conn.execute(
                     """
-                SELECT * FROM topups WHERE user_id=? AND amount=? AND status='pending' ORDER BY id DESC LIMIT 1
+                SELECT * FROM topups
+                WHERE user_id=? AND amount=? AND method=? AND status='pending'
+                  AND ((method='bank' AND COALESCE(bank_account,'')=? AND COALESCE(bank_gateway,'')=?)
+                       OR (method='usdt_bep20' AND usdt_wallet=?))
+                ORDER BY id DESC LIMIT 1
             """,
-                    (user_id, amount),
+                    (
+                        user_id,
+                        amount,
+                        method,
+                        bank_account,
+                        bank_gateway.upper(),
+                        wallet.strip().lower(),
+                    ),
                 )
             ).fetchone()
             if existing:
@@ -389,10 +517,63 @@ class Database:
                 raise RuntimeError('Topup count query did not return a row')
             if pending[0] >= 5:
                 raise ShopError('Bạn có 5 yêu cầu đang chờ. Vui lòng liên hệ hỗ trợ xử lý trước.')
+
+            usdt_amount: str | None = None
+            rate_value: int | None = None
+            if method == 'usdt_bep20':
+                if exchange_rate is None:
+                    row_rate = await (
+                        await conn.execute("SELECT value FROM settings WHERE key='usdt_vnd_rate'")
+                    ).fetchone()
+                    try:
+                        rate_value = int(row_rate['value']) if row_rate else 26000
+                    except (ValueError, TypeError):
+                        rate_value = 26000
+                else:
+                    rate_value = exchange_rate
+                if not isinstance(rate_value, int) or not 1000 <= rate_value <= 1_000_000:
+                    raise ShopError('Tỷ giá USDT phải từ 1000 đến 1000000.')
+                if not valid_bep20_address(wallet):
+                    raise ShopError('Địa chỉ ví BEP-20 không hợp lệ.')
+                # Round upward using integers: never undercharge through float rounding.
+                base_units = max(1, (amount * USDT_AMOUNT_SCALE + rate_value - 1) // rate_value)
+                occupied = {
+                    parse_usdt_units(row['usdt_amount'])
+                    for row in await (
+                        await conn.execute(
+                            """SELECT usdt_amount FROM topups WHERE method='usdt_bep20'
+                            AND (status='pending' OR expires_at>=?) AND usdt_amount IS NOT NULL""",
+                            (stamp - USDT_TOPUP_GRACE_SECONDS,),
+                        )
+                    ).fetchall()
+                }
+                for candidate in range(base_units, base_units + USDT_AMOUNT_SLOTS):
+                    if candidate not in occupied:
+                        usdt_amount = format_usdt_units(candidate)
+                        break
+                if usdt_amount is None:
+                    raise ShopError(
+                        'Hệ thống đang có nhiều yêu cầu cùng mệnh giá USDT. Vui lòng thử số tiền khác.'
+                    )
+
             reference = await self._available_topup_reference(conn)
             cur = await conn.execute(
-                'INSERT INTO topups(user_id, amount, created_at, expires_at, reference) VALUES(?,?,?,?,?)',
-                (user_id, amount, stamp, stamp + TOPUP_TTL_SECONDS, reference),
+                """INSERT INTO topups(user_id, amount, created_at, expires_at, reference,
+                method, usdt_amount, exchange_rate, usdt_wallet, bank_account, bank_gateway)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    user_id,
+                    amount,
+                    stamp,
+                    stamp + TOPUP_TTL_SECONDS,
+                    reference,
+                    method,
+                    usdt_amount,
+                    rate_value,
+                    wallet.strip().lower() if method == 'usdt_bep20' else None,
+                    bank_account if method == 'bank' else None,
+                    bank_gateway.upper() if method == 'bank' else None,
+                ),
             )
             row = await (
                 await conn.execute('SELECT * FROM topups WHERE id=?', (cur.lastrowid,))
@@ -401,6 +582,30 @@ class Database:
                 raise RuntimeError('Created topup could not be read')
             await conn.commit()
             return row
+
+    async def has_active_usdt_topups(self, grace_seconds: int = USDT_TOPUP_GRACE_SECONDS) -> bool:
+        async with self.connect() as conn:
+            stamp = int(time.time())
+            await self._expire_topups(conn, stamp)
+            await conn.commit()
+            row = await (
+                await conn.execute(
+                    """SELECT 1 FROM topups
+                    WHERE method='usdt_bep20'
+                      AND (status='pending' OR (status='expired' AND expires_at>=?))
+                    LIMIT 1""",
+                    (stamp - grace_seconds,),
+                )
+            ).fetchone()
+            return row is not None
+
+    async def apply_usdt_transfers(
+        self,
+        transfers: list[UsdtTransfer],
+        wallet: str,
+        fallback_rate: int = 26000,
+    ) -> list[dict]:
+        return await apply_usdt_transfers(self, transfers, wallet, fallback_rate)
 
     async def process_topup(self, topup_id: int, admin_id: int, approve: bool):
         async with self.connect() as conn:
@@ -516,7 +721,15 @@ class Database:
                 topup = None
                 if tx.transferType != 'IN':
                     reason = 'not_incoming'
-                elif tx.accountNumber != bank_account or tx.gateway != gateway.upper():
+                elif tx.accountNumber != (
+                    matched_topup['bank_account']
+                    if matched_topup and matched_topup['bank_account']
+                    else bank_account
+                ) or tx.gateway != (
+                    matched_topup['bank_gateway']
+                    if matched_topup and matched_topup['bank_gateway']
+                    else gateway.upper()
+                ):
                     reason = 'wrong_destination'
                 elif reference_error:
                     status = 'ignored' if reference_error == 'missing_reference' else 'review'

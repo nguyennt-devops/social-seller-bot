@@ -49,7 +49,7 @@ Không cần gọi API đăng ký Hook hay lưu mật khẩu tài khoản Pay2S 
 2. Bot tạo mã nạp ngẫu nhiên 13 ký tự chữ in hoa và số, ví dụ `A1B2C3D4E5F6G`, gọi API VietQR của Pay2S rồi gửi ảnh QR cùng thông tin ngân hàng và nội dung chuyển khoản. QR điền sẵn số tiền và nội dung; không có nút mở link thanh toán.
 3. Khách chuyển **đúng số tiền và nội dung**.
 4. Pay2S gửi giao dịch tới endpoint. Bot kiểm tra token, ngân hàng, tài khoản, chiều tiền vào, mã nạp và số tiền.
-5. Nếu khớp một yêu cầu đang chờ và còn hạn **10 phút từ lúc tạo**, bot cộng ví đúng một lần, lưu lịch sử nạp và gửi thông báo cho khách.
+5. Nếu khớp một yêu cầu đang chờ và còn hạn **5 phút từ lúc tạo**, bot cộng ví đúng một lần, lưu lịch sử nạp và gửi thông báo cho khách.
 
 Hạn nạp lưu cố định trong `topups.expires_at`, không gia hạn khi mở lại yêu cầu hoặc khởi động server. Từ giây thứ 600, yêu cầu chuyển sang `expired`; tạo lại sẽ có mã mới. Thời điểm kiểm tra là lúc server xử lý webhook, không dựa vào `transactionDate` do ngân hàng gửi. Giao dịch đến sau hạn được lưu `review` với lý do `topup_expired` để admin đối soát ở trang **Giao dịch → Cần đối soát** trên web, không tự cộng ví. QR trong tin nhắn cũ vẫn có thể quét nên khách cần tạo yêu cầu mới khi hết hạn.
 

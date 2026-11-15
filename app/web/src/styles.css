@@ -604,20 +604,13 @@ nav a.active:before {
   background: #ffffffc9;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 0 37px;
   font-size: 10px;
   color: #89949b;
 }
-.topbar-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #4a5961;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .topbar-right {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 17px;
@@ -1554,9 +1547,6 @@ dialog::backdrop {
   .topbar-right #today,
   .topbar-divider {
     display: none;
-  }
-  .topbar-title {
-    font-size: 12px;
   }
   main {
     padding: 23px 15px;

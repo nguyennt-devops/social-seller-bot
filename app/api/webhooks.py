@@ -37,7 +37,7 @@ def create_webhook_router(
     async def pay2s_webhook(request: Request, background: BackgroundTasks):
         if not cfg.pay2s_webhook_enabled:
             return JSONResponse(status_code=503, content={'success': False})
-        if not cfg.pay2s_webhook_token or not cfg.bank_account or not cfg.pay2s_gateway:
+        if not cfg.pay2s_webhook_token:
             return JSONResponse(status_code=503, content={'success': False})
         auth = request.headers.get('Authorization', '').split()
         if (
@@ -59,8 +59,9 @@ def create_webhook_router(
         except (ValueError, ValidationError):
             return JSONResponse(status_code=400, content={'success': False})
         try:
+            bank_cfg = await database.bank_config(cfg)
             credits = await database.apply_pay2s_transactions(
-                payload.transactions, cfg.bank_account, cfg.pay2s_gateway
+                payload.transactions, bank_cfg.bank_account, bank_cfg.pay2s_gateway
             )
         except ShopError as exc:
             return JSONResponse(

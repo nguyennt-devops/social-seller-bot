@@ -35,11 +35,47 @@ class SchemaMigrations:
                 'CREATE INDEX IF NOT EXISTS idx_pay2s_reference ON pay2s_transactions(reference COLLATE NOCASE)'
             )
             await self._init_topup_expiry(conn)
+            await self._init_topup_methods(conn)
+            await self._init_settings(conn)
             await self._init_product_formats(conn)
             await self._init_product_types(conn)
             await self._init_order_ids(conn)
             await self.database._init_api_keys(conn)
             await conn.commit()
+
+    async def _init_topup_methods(self, conn: aiosqlite.Connection):
+        columns = {
+            row['name']
+            for row in await (await conn.execute('PRAGMA table_info(topups)')).fetchall()
+        }
+        if 'method' not in columns:
+            await conn.execute("ALTER TABLE topups ADD COLUMN method TEXT NOT NULL DEFAULT 'bank'")
+        if 'usdt_amount' not in columns:
+            await conn.execute('ALTER TABLE topups ADD COLUMN usdt_amount TEXT')
+        if 'exchange_rate' not in columns:
+            await conn.execute('ALTER TABLE topups ADD COLUMN exchange_rate INTEGER')
+        if 'usdt_wallet' not in columns:
+            await conn.execute('ALTER TABLE topups ADD COLUMN usdt_wallet TEXT')
+        if 'bank_account' not in columns:
+            await conn.execute('ALTER TABLE topups ADD COLUMN bank_account TEXT')
+        if 'bank_gateway' not in columns:
+            await conn.execute('ALTER TABLE topups ADD COLUMN bank_gateway TEXT')
+        await conn.execute(
+            'CREATE INDEX IF NOT EXISTS idx_usdt_match ON topups(method, usdt_amount, created_at)'
+        )
+
+    async def _init_settings(self, conn: aiosqlite.Connection):
+        await conn.execute(
+            """CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )"""
+        )
+        await conn.execute(
+            "INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES('usdt_vnd_rate', '26000', ?)",
+            (int(time.time()),),
+        )
 
     async def _init_product_types(self, conn: aiosqlite.Connection):
         product_columns = {

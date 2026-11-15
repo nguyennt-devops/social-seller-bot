@@ -90,7 +90,7 @@ do FastAPI phục vụ dùng bản build, cần `npm run build` sau khi sửa fr
 
 Thao tác mua phải cập nhật kho, tạo đơn và trừ ví trong cùng transaction `BEGIN IMMEDIATE`. Xác nhận lại cùng phiếu Telegram phải trả đơn cũ; mỗi lần gọi API buy thành công là một đơn mới.
 
-Webhook trùng không được cộng tiền lần nữa. Mã nạp có hạn 10 phút, không gia hạn khi mở lại. API key của khách phải được giữ cố định qua khởi động lại. Không ghi token, API key, nội dung file kho hoặc thông tin đăng nhập của tài khoản bán vào log.
+Webhook trùng không được cộng tiền lần nữa. Mã nạp mới có hạn 5 phút cho cả ngân hàng và USDT BEP-20/BSC, không gia hạn khi mở lại. API key của khách phải được giữ cố định qua khởi động lại. Không ghi token, API key, nội dung file kho hoặc thông tin đăng nhập của tài khoản bán vào log.
 
 Đường dẫn mặc định của `.env`, database và khóa mã hóa được tính từ thư mục gốc dự án trong `app/config.py`. Refactor hoặc chuyển module không được làm bot tạo database hay khóa mới ở một thư mục khác.
 

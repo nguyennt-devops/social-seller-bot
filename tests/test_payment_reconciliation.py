@@ -41,6 +41,33 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
         self.temp.cleanup()
 
+    async def test_bank_change_preserves_reconciliation_for_an_issued_request(self):
+        await self.db.set_bank_settings(
+            {
+                'bank_name': 'MB',
+                'bank_account': '0099999',
+                'bank_owner': 'NEW OWNER',
+                'pay2s_gateway': 'MB',
+                'bank_topups_enabled': 'true',
+            },
+            await self.db.payment_settings(self.cfg),
+        )
+        async with self.db.connect() as conn:
+            await conn.execute('UPDATE topups SET expires_at=1 WHERE id=?', (self.topup['id'],))
+            await conn.commit()
+        receipt, _ = await self.receipt(content=self.topup['reference'])
+        self.assertEqual(receipt['reason'], 'topup_expired')
+        await resolve_issue(
+            self.db,
+            self.cfg,
+            receipt['id'],
+            999,
+            'credit',
+            self.topup['reference'],
+            'Verified payment to the original receiving account',
+        )
+        self.assertEqual((await self.db.user(1))['balance'], 20000)
+
     async def receipt(self, *, content='NO MATCH', amount=20000, number=1):
         tx = Pay2STransaction(
             id=f'TEST-{number}',

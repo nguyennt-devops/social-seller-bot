@@ -31,9 +31,9 @@ from app.errors import ShopError
 from app.inventory.models import InventoryAccount
 from app.payments.qr import PaymentQRError
 from app.storage.database import Database
-from app.telegram.shop import Shop
 from app.telegram.commands import setup_commands
 from app.telegram.expiry import MessageExpiry
+from app.telegram.shop import Shop
 from app.telegram.states import ShopStates
 
 NOW = datetime.now(timezone.utc)
@@ -205,7 +205,9 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_expired_callback_is_skipped_and_next_command_still_works(self):
-        self.session.fail_next_callback = 'query is too old and response timeout expired or query ID is invalid'
+        self.session.fail_next_callback = (
+            'query is too old and response timeout expired or query ID is invalid'
+        )
         await self.callback('menu:home')
         self.assertIsNone(await self.db.user(1))
         self.assertEqual(self.session.messages, [])
@@ -242,7 +244,9 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             self.session.fail_next_callback = 'query ID is invalid'
             await self.callback('checkout:' + 'a' * 24)
             async with self.db.connect() as conn:
-                count = await (await conn.execute('SELECT COUNT(*) FROM order_processing')).fetchone()
+                count = await (
+                    await conn.execute('SELECT COUNT(*) FROM order_processing')
+                ).fetchone()
                 self.assertEqual(count[0], 1)
         self.assertEqual(await self.db.history(1), [])
 
@@ -371,7 +375,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIn(9999, deleted)
 
-    @patch('app.telegram.handlers.payments.generate_payment_qr', new_callable=AsyncMock)
+    @patch('app.telegram.handlers.payments.generate_bank_qr', new_callable=AsyncMock)
     async def test_topup_qr_is_deleted_on_navigation(self, generate_qr):
         generate_qr.return_value = b'fake-png'
         self.shop.cfg = replace(
@@ -643,7 +647,13 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         context = self.dp.fsm.get_context(bot=self.bot, chat_id=1, user_id=1)
         self.assertEqual(await context.get_state(), ShopStates.quantity.state)
         self.assertIn('1–2', self.last_text())
-        await self.callback(self.session.calls[-1].reply_markup.inline_keyboard[0][0].callback_data)
+        back = next(
+            button
+            for row in self.session.calls[-1].reply_markup.inline_keyboard
+            for button in row
+            if button.callback_data == f'product:{pid}'
+        )
+        await self.callback(back.callback_data)
         self.assertIsNone(await context.get_state())
         self.assertEqual(await self.db.history(1), [])
 
@@ -815,7 +825,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.db.user(1))['balance'], 30000)
 
     @patch(
-        'app.telegram.handlers.payments.generate_payment_qr',
+        'app.telegram.handlers.payments.generate_bank_qr',
         new_callable=AsyncMock,
         return_value=b'png-from-pay2s',
     )
@@ -844,7 +854,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(photo.photo.data, b'png-from-pay2s')
         self.assertIn('0012345', photo.caption)
         self.assertIn(topups[0]['reference'], photo.caption)
-        self.assertIn('10 phút', photo.caption)
+        self.assertIn('5 phút', photo.caption)
         self.assertIn('Yêu Cầu Nạp 10.000', photo.caption)
         self.assertIn('<b>STK:</b>', photo.caption)
         self.assertIn('<b>ACB ( Ngân hàng Á Châu )</b>', photo.caption)
@@ -857,7 +867,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         )
 
     @patch(
-        'app.telegram.handlers.payments.generate_payment_qr',
+        'app.telegram.handlers.payments.generate_bank_qr',
         new_callable=AsyncMock,
         side_effect=PaymentQRError('Pay2S lỗi. Thử lại.'),
     )
@@ -887,6 +897,139 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.message('/start', uid=10, chat_type='group')
         self.assertEqual(self.session.calls, [])
         self.assertIsNone(await self.db.user(10))
+
+    @patch(
+        'app.telegram.handlers.payments.generate_bank_qr',
+        new_callable=AsyncMock,
+        return_value=b'png',
+    )
+    async def test_bank_topup_uses_web_settings_and_respects_disable_switch(self, generate_qr):
+        await self.db.set_settings(
+            {
+                'bank_name': 'MB Bank',
+                'bank_account': '0099999',
+                'bank_owner': 'WEB OWNER',
+                'pay2s_gateway': 'MB',
+                'bank_topups_enabled': 'true',
+            }
+        )
+        await self.callback('topup:10000')
+        topup = (await self.db.topups(1))[0]
+        generate_qr.assert_awaited_once_with(
+            '0099999', 'WEB OWNER', 'MB', 10000, topup['reference']
+        )
+        self.assertIn('0099999', self.session.messages[-1].caption)
+        self.assertEqual(topup['bank_account'], '0099999')
+        self.assertEqual(topup['bank_gateway'], 'MB')
+        await self.db.set_settings({'bank_topups_enabled': 'false'})
+        await self.callback('topup:50000')
+        self.assertEqual(len(await self.db.topups(1)), 1)
+
+    async def test_quantity_prompt_shows_details_and_accepts_chat_input(self):
+        pid = await self.db.add_product('Hotmail <Trusted>', '', 120)
+        await self.db.add_inventory(
+            pid, [InventoryAccount(email=f'prompt{i}@example.com') for i in range(5)]
+        )
+        await self.callback(f'quantity:{pid}')
+        message = self.session.messages[-1]
+        self.assertIn('Hotmail &lt;Trusted&gt;', message.text)
+        self.assertIn('Đơn giá', message.text)
+        self.assertIn('Tồn kho', message.text)
+        self.assertIn('Số dư ví', message.text)
+        self.assertIn('1–5', message.text)
+        self.assertIn('<code>5</code>', message.text)
+        self.assertIn('/cancel', message.text)
+        self.assertEqual(
+            [
+                [button.callback_data for button in row]
+                for row in message.reply_markup.inline_keyboard
+            ],
+            [[f'product:{pid}']],
+        )
+        await self.message('3')
+        self.assertIn('Số lượng: 3', self.last_text())
+        self.assertIn('360', self.last_text())
+        self.assertEqual((await self.db.user(1))['balance'], 0)
+        self.assertEqual(await self.db.history(1), [])
+
+    async def test_bank_topup_text_is_deleted_at_deadline_after_restart(self):
+        self.shop.cfg = replace(self.cfg, manual_topups_enabled=True)
+        await self.callback('topup:10000')
+        message = self.session.messages[-1]
+        topup = (await self.db.topups(1))[0]
+        scheduled = await self.db.expiring_messages(2**40)
+        self.assertEqual(len(scheduled), 1)
+        self.assertEqual(scheduled[0]['message_id'], message.message_id)
+        self.assertEqual(scheduled[0]['delete_at'], topup['expires_at'])
+        restarted = Database(self.db.path)
+        expiry = MessageExpiry(restarted)
+        before = len(self.session.calls)
+        await expiry.delete_due(self.bot, topup['expires_at'] - 1)
+        self.assertEqual(len(self.session.calls), before)
+        await expiry.delete_due(self.bot, topup['expires_at'])
+        self.assertTrue(
+            any(
+                isinstance(call, DeleteMessage) and call.message_id == message.message_id
+                for call in self.session.calls[before:]
+            )
+        )
+        self.assertEqual(await restarted.expiring_messages(2**40), [])
+        self.assertEqual(await restarted.ui_pages(1), [])
+        self.assertEqual((await restarted.topups(1))[0]['id'], topup['id'])
+
+    @patch(
+        'app.telegram.handlers.payments.generate_bank_qr',
+        new_callable=AsyncMock,
+        return_value=b'png',
+    )
+    async def test_bank_topup_photo_is_scheduled_at_original_deadline(self, generate_qr):
+        self.shop.cfg = replace(
+            self.cfg,
+            manual_topups_enabled=True,
+            bank_name='ACB',
+            bank_account='0012345',
+            bank_owner='SHOP',
+        )
+        await self.callback('topup:10000')
+        original = (await self.db.topups(1))[0]
+        with patch(
+            'app.telegram.handlers.payments.time.time', return_value=original['created_at'] + 60
+        ):
+            await self.callback('topup:10000')
+        messages = [call for call in self.session.calls if isinstance(call, SendPhoto)]
+        self.assertEqual(len(messages), 2)
+        scheduled = await self.db.expiring_messages(2**40)
+        self.assertEqual(len(scheduled), 2)
+        self.assertEqual({row['delete_at'] for row in scheduled}, {original['expires_at']})
+        self.assertEqual(len(await self.db.topups(1)), 1)
+
+    @patch(
+        'app.telegram.handlers.payments.generate_usdt_qr',
+        new_callable=AsyncMock,
+        return_value=b'png',
+    )
+    async def test_usdt_topup_photo_expires_and_delete_failure_is_retried(self, generate_qr):
+        self.shop.cfg = replace(
+            self.cfg,
+            usdt_bep20_enabled=True,
+            usdt_bep20_wallet='0x' + '1' * 40,
+        )
+        await self.callback('topup_usdt:10000')
+        message = self.session.messages[-1]
+        self.assertIn('USDT BEP-20', message.caption)
+        topup = (await self.db.topups(1))[0]
+        scheduled = (await self.db.expiring_messages(2**40))[0]
+        self.assertEqual(scheduled['message_id'], message.message_id)
+        self.assertEqual(scheduled['delete_at'], topup['expires_at'])
+        self.session.fail_next_delete = 'offline'
+        await self.shop.admin.expiry.delete_due(self.bot, topup['expires_at'])
+        pending = await self.db.expiring_messages(2**40)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]['delete_at'], topup['expires_at'] + 5)
+        await self.shop.admin.expiry.delete_due(self.bot, topup['expires_at'] + 5)
+        self.assertEqual(await self.db.expiring_messages(2**40), [])
+        self.assertEqual((await self.db.user(1))['balance'], 0)
+        self.assertEqual((await self.db.topups(1))[0]['id'], topup['id'])
 
     async def test_cancel_clears_quantity_and_bare_numbers_do_not_topup(self):
         await self.message('/start')

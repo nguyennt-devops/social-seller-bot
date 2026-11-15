@@ -30,6 +30,7 @@ const sourceLabels = {
   request: "Yêu cầu nạp",
   reconciliation: "Đối soát thủ công",
   pay2s: "Pay2S",
+  usdt_bep20: "USDT BEP-20",
 };
 const reasons: Record<string, string> = {
   missing_reference: "Thiếu mã nạp",

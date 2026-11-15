@@ -23,6 +23,40 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.temp.cleanup()
 
+    async def test_bank_and_usdt_expire_exactly_five_minutes_after_creation(self):
+        for method in ('bank', 'usdt_bep20'):
+            with self.subTest(method=method):
+                with patch('app.storage.database.time.time', return_value=self.now):
+                    row = await self.db.create_topup(
+                        1,
+                        260000,
+                        method=method,
+                        exchange_rate=26000,
+                        wallet='0x' + '1' * 40,
+                    )
+                self.assertEqual(row['expires_at'] - row['created_at'], 300)
+                with patch('app.storage.database.time.time', return_value=self.now + 299):
+                    pending = await self.db.topups(pending_only=True)
+                    self.assertIn(row['id'], [item['id'] for item in pending])
+                with patch('app.storage.database.time.time', return_value=self.now + 300):
+                    pending = await self.db.topups(pending_only=True)
+                    self.assertNotIn(row['id'], [item['id'] for item in pending])
+                    history = {item['id']: item for item in await self.db.topups(1)}
+                    self.assertEqual(history[row['id']]['status'], 'expired')
+
+    async def test_existing_issued_deadline_is_preserved_after_restart(self):
+        async with self.db.connect() as conn:
+            await conn.execute(
+                'UPDATE topups SET expires_at=? WHERE id=?', (self.now + 600, self.row['id'])
+            )
+            await conn.commit()
+        with patch('app.storage.database.time.time', return_value=self.now + 301):
+            reopened = Database(self.db.path)
+            await reopened.init()
+            row = await reopened.create_topup(1, 20000)
+        self.assertEqual(row['id'], self.row['id'])
+        self.assertEqual(row['expires_at'], self.now + 600)
+
     def tx(self, row=None, suffix='1'):
         row = self.row if row is None else row
         return Pay2STransaction(
@@ -35,34 +69,35 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
             content=row['reference'],
         )
 
-    async def test_reopening_does_not_extend_ten_minute_deadline(self):
+    async def test_reopening_does_not_extend_five_minute_deadline(self):
         self.assertEqual(self.row['expires_at'], self.now + TOPUP_TTL_SECONDS)
-        with patch('app.storage.database.time.time', return_value=self.now + 599):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS - 1):
             reopened = Database(self.db.path)
             await reopened.init()
             row = await reopened.create_topup(1, 20000)
         self.assertEqual(
-            (row['reference'], row['expires_at']), (self.row['reference'], self.now + 600)
+            (row['reference'], row['expires_at']),
+            (self.row['reference'], self.now + TOPUP_TTL_SECONDS),
         )
 
     async def test_exact_deadline_expires_and_renews_with_new_code(self):
-        with patch('app.storage.database.time.time', return_value=self.now + 600):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS):
             self.assertEqual(await self.db.topups(pending_only=True), [])
             self.assertEqual((await self.db.topups(1))[0]['status'], 'expired')
             row = await self.db.create_topup(1, 20000)
         self.assertNotEqual(row['reference'], self.row['reference'])
-        self.assertEqual(row['expires_at'], self.now + 1200)
+        self.assertEqual(row['expires_at'], self.now + 2 * TOPUP_TTL_SECONDS)
 
     async def test_expired_requests_release_pending_limit(self):
         for amount in (30000, 40000, 50000, 60000):
             with patch('app.storage.database.time.time', return_value=self.now):
                 await self.db.create_topup(1, amount)
-        with patch('app.storage.database.time.time', return_value=self.now + 600):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS):
             await self.db.create_topup(1, 70000)
             self.assertEqual(len(await self.db.topups(pending_only=True)), 1)
 
     async def test_webhook_at_deadline_goes_to_review_without_credit(self):
-        with patch('app.storage.database.time.time', return_value=self.now + 600):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS):
             self.assertEqual(
                 await self.db.apply_pay2s_transactions([self.tx()], '0012345', 'ACB'), []
             )
@@ -75,11 +110,13 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(issues[0]['reason'], 'topup_expired')
 
     async def test_paid_before_expiry_stays_approved_and_replay_does_not_credit(self):
-        with patch('app.storage.database.time.time', return_value=self.now + 599):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS - 1):
             self.assertEqual(
                 len(await self.db.apply_pay2s_transactions([self.tx()], '0012345', 'ACB')), 1
             )
-        with patch('app.storage.database.time.time', return_value=self.now + 700):
+        with patch(
+            'app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS + 100
+        ):
             self.assertEqual(
                 await self.db.apply_pay2s_transactions(
                     [self.tx(), self.tx(suffix='2')], '0012345', 'ACB'
@@ -91,7 +128,7 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_approval_cannot_bypass_expiry(self):
         with (
-            patch('app.storage.database.time.time', return_value=self.now + 600),
+            patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS),
             self.assertRaises(ShopError) as error,
         ):
             await self.db.process_topup(self.row['id'], 999, True)
@@ -113,12 +150,12 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute('ALTER TABLE topups_old RENAME TO topups')
             await conn.execute("UPDATE sqlite_sequence SET seq=200 WHERE name='topups'")
             await conn.commit()
-        with patch('app.storage.database.time.time', return_value=self.now + 601):
+        with patch('app.storage.database.time.time', return_value=self.now + TOPUP_TTL_SECONDS + 1):
             reopened = Database(self.db.path)
             await reopened.init()
             rows = {row['id']: row for row in await reopened.topups(1)}
             self.assertEqual(rows[self.row['id']]['status'], 'expired')
-            self.assertEqual(rows[self.row['id']]['expires_at'], self.now + 600)
+            self.assertEqual(rows[self.row['id']]['expires_at'], self.now + TOPUP_TTL_SECONDS)
             self.assertEqual(rows[self.row['id']]['reference'], self.row['reference'])
             self.assertEqual(rows[paid['id']]['status'], 'approved')
             self.assertEqual(
@@ -165,7 +202,7 @@ class TopupExpiryTests(unittest.IsolatedAsyncioTestCase):
             new = await reopened.create_topup(1, 10000)
             self.assertGreater(new['id'], 200)
             self.assertEqual(new['amount'], 10000)
-            self.assertEqual(new['expires_at'], self.now + 600)
+            self.assertEqual(new['expires_at'], self.now + TOPUP_TTL_SECONDS)
             credited = await reopened.apply_pay2s_transactions(
                 [self.tx(new, suffix='10k')], '0012345', 'ACB'
             )

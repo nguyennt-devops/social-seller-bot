@@ -19,6 +19,7 @@ from app.config import Config
 from app.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.txt import MAX_TXT_BYTES, parse_inventory
+from app.payments.usdt_bep20 import valid_bep20_address
 from app.storage.database import Database
 from app.storage.reconciliation import OPEN_ISSUE, preview_target, resolve_issue
 from app.storage.revenue import RevenuePeriod, revenue_series
@@ -72,6 +73,22 @@ class IssueResolution(BaseModel):
     action: Literal['credit', 'dismiss']
     reference: str = Field(default='', max_length=64)
     note: str = Field(min_length=3, max_length=500)
+
+
+class PaymentSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    usdt_vnd_rate: int = Field(ge=1000, le=1_000_000, strict=True)
+    usdt_bep20_wallet: str = Field(default='', max_length=64)
+    usdt_bep20_enabled: bool = Field(strict=True)
+
+
+class BankSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    bank_name: str = Field(max_length=100)
+    bank_account: str = Field(max_length=40, pattern=r'^[A-Za-z0-9]*$')
+    bank_owner: str = Field(max_length=100)
+    pay2s_gateway: str = Field(max_length=30, pattern=r'^[A-Za-z0-9]*$')
+    bank_topups_enabled: bool = Field(strict=True)
 
 
 def create_admin_router(
@@ -195,6 +212,7 @@ def create_admin_router(
             )
             chart = await revenue_series(conn, period, now)
             daily_chart = chart if period == '7days' else await revenue_series(conn, '7days', now)
+        pay_cfg = await database.payment_settings(cfg)
         return {
             'admin_id': admin_id,
             'shop_name': cfg.shop_name,
@@ -210,10 +228,68 @@ def create_admin_router(
                 'api_base_url': cfg.api_base_url,
                 'pay2s_enabled': cfg.pay2s_webhook_enabled,
                 'manual_topups_enabled': cfg.manual_topups_enabled,
+                **{
+                    key: pay_cfg[key]
+                    for key in (
+                        'bank_name',
+                        'bank_account',
+                        'bank_owner',
+                        'pay2s_gateway',
+                        'bank_topups_enabled',
+                    )
+                },
+                'usdt_bep20_enabled': pay_cfg['usdt_bep20_enabled'],
+                'usdt_bep20_wallet': pay_cfg['usdt_bep20_wallet'],
+                'usdt_vnd_rate': pay_cfg['usdt_vnd_rate'],
                 'max_concurrent_orders': cfg.max_concurrent_orders,
                 'order_max_export_mb': cfg.order_max_export_mb,
             },
         }
+
+    @router.patch('/api/admin/settings/bank')
+    async def update_bank_settings(body: BankSettingsUpdate, admin_id: int = Depends(authenticate)):
+        if body.bank_topups_enabled and not all(
+            (
+                body.bank_name,
+                body.bank_account,
+                body.bank_owner,
+                body.pay2s_gateway,
+            )
+        ):
+            raise ShopError(
+                'Vui lòng điền đầy đủ ngân hàng, số tài khoản, chủ tài khoản và mã ngân hàng.',
+                'bank_details_required',
+                422,
+            )
+        updates = body.model_dump()
+        updates['pay2s_gateway'] = body.pay2s_gateway.upper()
+        updates['bank_topups_enabled'] = 'true' if body.bank_topups_enabled else 'false'
+        await database.set_bank_settings(updates, await database.payment_settings(cfg))
+        return await database.payment_settings(cfg)
+
+    @router.patch('/api/admin/settings')
+    async def update_settings(body: PaymentSettingsUpdate, admin_id: int = Depends(authenticate)):
+        wallet = body.usdt_bep20_wallet.strip().lower()
+        if wallet and not valid_bep20_address(wallet):
+            raise ShopError(
+                'Địa chỉ ví BEP-20 phải bắt đầu bằng 0x và gồm 40 ký tự hex.',
+                'invalid_wallet_address',
+                422,
+            )
+        if body.usdt_bep20_enabled and not wallet:
+            raise ShopError(
+                'Vui lòng nhập địa chỉ ví nhận BEP-20 trước khi bật nạp USDT.',
+                'wallet_required',
+                422,
+            )
+        await database.set_settings(
+            {
+                'usdt_vnd_rate': str(body.usdt_vnd_rate),
+                'usdt_bep20_wallet': wallet,
+                'usdt_bep20_enabled': 'true' if body.usdt_bep20_enabled else 'false',
+            }
+        )
+        return await database.payment_settings(cfg)
 
     @router.get('/api/admin/products')
     async def products(admin_id: int = Depends(authenticate)):

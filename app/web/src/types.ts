@@ -58,7 +58,7 @@ export interface Transaction {
   expires_at: number | null;
   completed_at: number | null;
   status: Exclude<TransactionStatus, "all">;
-  source: "manual" | "request" | "reconciliation" | "pay2s";
+  source: "manual" | "request" | "reconciliation" | "pay2s" | "usdt_bep20";
   reason: string;
   payment: PaymentIssue | null;
 }
@@ -95,6 +95,14 @@ export interface Overview {
     api_base_url: string;
     pay2s_enabled: boolean;
     manual_topups_enabled: boolean;
+    bank_name?: string;
+    bank_account?: string;
+    bank_owner?: string;
+    pay2s_gateway?: string;
+    bank_topups_enabled?: boolean;
+    usdt_bep20_enabled?: boolean;
+    usdt_bep20_wallet?: string;
+    usdt_vnd_rate?: number;
     max_concurrent_orders: number;
     order_max_export_mb: number;
   };

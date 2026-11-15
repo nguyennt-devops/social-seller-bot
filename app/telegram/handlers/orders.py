@@ -29,22 +29,41 @@ from app.telegram.ui import (
 class OrderHandlers(HandlerGroup):
     """Purchase confirmation, TXT delivery and order history."""
 
+    async def _show_quantity_prompt(self, call: CallbackQuery, state: FSMContext, product):
+        limit = min(product['stock'], BOT_MAX_QUANTITY)
+        account = await self.db.user(user_of(call).id)
+        await state.set_state(ShopStates.quantity)
+        await state.set_data({'product_id': product['id']})
+        await present(
+            call,
+            tr(
+                '🛒 <b>{p0}</b>\n'
+                '━━━━━━━━━━━━━━━━━━\n'
+                '💰 Đơn giá: <b>{p1}</b> / tài khoản\n'
+                '📦 Tồn kho: <b>{p2}</b> tài khoản\n'
+                '👛 Số dư ví: <b>{p3}</b>\n'
+                '\n'
+                '✍️ <b>Nhập số lượng muốn mua (1–{p4})</b>\n'
+                'Gửi một số vào ô chat bên dưới, ví dụ: <code>{p5}</code>.\n'
+                '\n'
+                'Bạn sẽ được xem tổng tiền và xác nhận trước khi thanh toán.\n'
+                'Dùng /cancel để hủy.',
+                p0=escape(product['name']),
+                p1=money(product['price']),
+                p2=product['stock'],
+                p3=money(account['balance']),
+                p4=limit,
+                p5=min(5, limit),
+            ),
+            keyboard([[(tr('← Quay Lại'), f'product:{product["id"]}')]]),
+        )
+
     async def ask_quantity(self, call: CallbackQuery, state: FSMContext):
         product_id = int(callback_data(call).split(':')[1])
         p = await self.db.product(product_id)
         if not p or not p['active'] or not p['stock']:
             raise ShopError(tr('Sản phẩm đã hết hàng hoặc ngừng bán.'))
-        await state.set_state(ShopStates.quantity)
-        await state.set_data({'product_id': product_id})
-        await present(
-            call,
-            tr(
-                '🛒 <b>{p0}</b>\n\nNhập số lượng muốn mua (1–{p1}).\nDùng /cancel để hủy.',
-                p0=escape(p['name']),
-                p1=min(p['stock'], BOT_MAX_QUANTITY),
-            ),
-            keyboard([[(tr('← Quay Lại'), f'product:{product_id}')]]),
-        )
+        await self._show_quantity_prompt(call, state, p)
 
     async def quantity(self, message: Message, state: FSMContext):
         raw = (message.text or '').strip()
@@ -53,13 +72,14 @@ class OrderHandlers(HandlerGroup):
         significant = raw.lstrip('0') or '0'
         if len(significant) > 5 or int(significant) > BOT_MAX_QUANTITY:
             raise ShopError('Mỗi lượt mua qua bot tối đa 20.000 tài khoản.', 'quantity_limit', 422)
+        await self._confirm_quantity(message, state, int(significant))
+
+    async def _confirm_quantity(self, event, state: FSMContext, quantity: int):
         data = await state.get_data()
-        quote = await self.db.create_quote(
-            user_of(message).id, data['product_id'], int(significant)
-        )
+        quote = await self.db.create_quote(user_of(event).id, data['product_id'], quantity)
         await state.clear()
         await send_page(
-            message,
+            event,
             tr(
                 '🧾 <b>Xác Nhận Mua</b>\n'
                 '\n'
