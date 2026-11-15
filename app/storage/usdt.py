@@ -20,26 +20,30 @@ async def apply_usdt_transfers(
     """Match incoming USDT BEP-20 transfers to pending topups and credit wallets atomically."""
     credited: list[dict] = []
     wallet_lc = wallet.strip().lower()
-    async with database.connect() as conn:
-        await conn.execute('BEGIN IMMEDIATE')
+    async with database.connect() as connection:
+        await connection.execute('BEGIN IMMEDIATE')
         stamp = int(time.time())
-        await database._expire_topups(conn, stamp)
-        for tx in sorted(transfers, key=lambda item: (item.timestamp, item.log_index)):
-            if tx.to_address.lower() != wallet_lc or tx.raw_amount <= 0 or tx.timestamp > stamp:
+        await database.expire_topups(connection, stamp)
+        for transaction in sorted(transfers, key=lambda item: (item.timestamp, item.log_index)):
+            if (
+                transaction.to_address.lower() != wallet_lc
+                or transaction.raw_amount <= 0
+                or transaction.timestamp > stamp
+            ):
                 continue
             existing = await (
-                await conn.execute(
+                await connection.execute(
                     """SELECT * FROM pay2s_transactions
                     WHERE external_id=?
                        OR (gateway='USDT_BEP20' AND account_number=? AND transaction_number=?)""",
-                    (tx.external_id, wallet_lc, tx.tx_hash.lower()),
+                    (transaction.external_id, wallet_lc, transaction.tx_hash.lower()),
                 )
             ).fetchone()
             if existing is not None:
                 continue
 
-            usdt_text = tx.usdt_amount
-            exact_units = tx.exact_units
+            usdt_text = transaction.usdt_amount
+            exact_units = transaction.exact_units
             matching_amount = format_usdt_units(exact_units) if exact_units is not None else ''
             # Keep accepting already-issued two-decimal quotes at their exact value.
             legacy_amount = (
@@ -47,7 +51,7 @@ async def apply_usdt_transfers(
             )
             candidates = list(
                 await (
-                    await conn.execute(
+                    await connection.execute(
                         """SELECT * FROM topups
                         WHERE method='usdt_bep20'
                           AND usdt_amount IN (?,?)
@@ -58,8 +62,8 @@ async def apply_usdt_transfers(
                         (
                             matching_amount,
                             legacy_amount,
-                            tx.timestamp,
-                            tx.timestamp,
+                            transaction.timestamp,
+                            transaction.timestamp,
                             wallet_lc,
                         ),
                     )
@@ -92,7 +96,7 @@ async def apply_usdt_transfers(
             else:
                 # Check if there is any pending USDT topup to surface a clear mismatch reason
                 any_pending = await (
-                    await conn.execute(
+                    await connection.execute(
                         "SELECT * FROM topups WHERE method='usdt_bep20' AND status='pending' ORDER BY id DESC LIMIT 1"
                     )
                 ).fetchone()
@@ -102,23 +106,23 @@ async def apply_usdt_transfers(
             amount_vnd = (
                 int(topup['amount'])
                 if topup is not None
-                else max(1, (tx.raw_amount * fallback_rate + 5 * 10**17) // 10**18)
+                else max(1, (transaction.raw_amount * fallback_rate + 5 * 10**17) // 10**18)
             )
             topup_id = int(topup['id']) if topup is not None else None
             reference = str(topup['reference']) if topup is not None else None
-            content = f'{usdt_text} USDT BEP-20 · Từ {tx.from_address}'
+            content = f'{usdt_text} USDT BEP-20 · Từ {transaction.from_address}'
 
-            await conn.execute(
+            await connection.execute(
                 """INSERT INTO pay2s_transactions(
                     external_id, gateway, account_number, transaction_number,
                     checksum, transfer_type, amount, content, payment_code,
                     topup_id, reference, status, reason, received_at
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    tx.external_id,
+                    transaction.external_id,
                     'USDT_BEP20',
                     wallet_lc,
-                    f'{tx.tx_hash.lower()}:{tx.log_index}',
+                    f'{transaction.tx_hash.lower()}:{transaction.log_index}',
                     None,
                     'IN',
                     amount_vnd,
@@ -132,11 +136,11 @@ async def apply_usdt_transfers(
                 ),
             )
             if status == 'credited' and topup is not None:
-                await conn.execute(
+                await connection.execute(
                     "UPDATE topups SET status='approved', processed_at=?, processed_by=NULL WHERE id=?",
                     (stamp, topup['id']),
                 )
-                await conn.execute(
+                await connection.execute(
                     'UPDATE users SET balance=balance+?, total_topup=total_topup+? WHERE user_id=?',
                     (topup['amount'], topup['amount'], topup['user_id']),
                 )
@@ -149,5 +153,5 @@ async def apply_usdt_transfers(
                         'usdt_amount': usdt_text,
                     }
                 )
-        await conn.commit()
+        await connection.commit()
     return credited

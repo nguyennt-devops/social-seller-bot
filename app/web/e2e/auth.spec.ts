@@ -88,9 +88,7 @@ test("Bot Manager blocks access until verified and removes access on rejection",
     page.getByRole("heading", { name: "Bot Manager", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Xác Minh" }),
-  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Xác Minh" })).toBeDisabled();
   await page.screenshot({
     path: testInfo.outputPath("bot-manager-auth.png"),
     fullPage: true,

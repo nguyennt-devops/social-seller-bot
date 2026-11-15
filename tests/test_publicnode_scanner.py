@@ -92,7 +92,7 @@ class PublicNodeScannerTests(unittest.IsolatedAsyncioTestCase):
     async def test_multiple_events_share_one_header_lookup(self):
         session = self.rpc_session([self.transfer_log(), self.transfer_log(logIndex='0x1')])
         transfers = await self.fetch(session)
-        self.assertEqual([tx.log_index for tx in transfers], [0, 1])
+        self.assertEqual([transaction.log_index for transaction in transfers], [0, 1])
         self.assertEqual(
             sum(method == 'eth_getBlockByNumber' for _, method, _, _ in self.requests), 1
         )

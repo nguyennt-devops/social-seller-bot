@@ -17,32 +17,32 @@ from app.storage.reconciliation import resolve_issue
 class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Database(str(Path(self.temp.name) / 'test.db'))
-        await self.db.init()
-        for uid in (1, 2, 999):
-            await self.db.ensure_user(uid, f'user{uid}', f'Customer {uid}')
-        self.cfg = Config(
+        self.database = Database(str(Path(self.temp.name) / 'test.db'))
+        await self.database.initialize()
+        for user_id in (1, 2, 999):
+            await self.database.ensure_user(user_id, f'user{user_id}', f'Customer {user_id}')
+        self.configuration = Config(
             bot_token='123456:TEST',
             admin_ids=frozenset({999}),
             bank_account='123456789',
             pay2s_gateway='ACB',
         )
-        self.auth = {'Authorization': 'Bearer ' + await self.db.get_or_create_api_key(999)}
+        self.auth = {'Authorization': 'Bearer ' + await self.database.get_or_create_api_key(999)}
         self.notify = AsyncMock()
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(
-                create_app(self.cfg, self.db, notify_topup_decision=self.notify)
+                create_app(self.configuration, self.database, notify_topup_decision=self.notify)
             ),
             base_url='http://test',
         )
-        self.topup = await self.db.create_topup(1, 20000)
+        self.topup = await self.database.create_topup(1, 20000)
 
     async def asyncTearDown(self):
         await self.client.aclose()
         self.temp.cleanup()
 
     async def test_bank_change_preserves_reconciliation_for_an_issued_request(self):
-        await self.db.set_bank_settings(
+        await self.database.set_bank_settings(
             {
                 'bank_name': 'MB',
                 'bank_account': '0099999',
@@ -50,26 +50,28 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
                 'pay2s_gateway': 'MB',
                 'bank_topups_enabled': 'true',
             },
-            await self.db.payment_settings(self.cfg),
+            await self.database.payment_settings(self.configuration),
         )
-        async with self.db.connect() as conn:
-            await conn.execute('UPDATE topups SET expires_at=1 WHERE id=?', (self.topup['id'],))
-            await conn.commit()
+        async with self.database.connect() as connection:
+            await connection.execute(
+                'UPDATE topups SET expires_at=1 WHERE id=?', (self.topup['id'],)
+            )
+            await connection.commit()
         receipt, _ = await self.receipt(content=self.topup['reference'])
         self.assertEqual(receipt['reason'], 'topup_expired')
         await resolve_issue(
-            self.db,
-            self.cfg,
+            self.database,
+            self.configuration,
             receipt['id'],
             999,
             'credit',
             self.topup['reference'],
             'Verified payment to the original receiving account',
         )
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
 
     async def receipt(self, *, content='NO MATCH', amount=20000, number=1):
-        tx = Pay2STransaction(
+        transaction = Pay2STransaction(
             id=f'TEST-{number}',
             gateway='ACB',
             transactionNumber=f'BANK-{number}',
@@ -78,12 +80,14 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
             transferType='IN',
             transferAmount=amount,
         )
-        await self.db.apply_pay2s_transactions([tx], '123456789', 'ACB')
-        async with self.db.connect() as conn:
+        await self.database.apply_pay2s_transactions([transaction], '123456789', 'ACB')
+        async with self.database.connect() as connection:
             row = await (
-                await conn.execute('SELECT * FROM pay2s_transactions WHERE external_id=?', (tx.id,))
+                await connection.execute(
+                    'SELECT * FROM pay2s_transactions WHERE external_id=?', (transaction.id,)
+                )
             ).fetchone()
-        return row, tx
+        return row, transaction
 
     async def resolve(self, issue_id, **changes):
         return await self.client.post(
@@ -100,12 +104,12 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_reference_is_visible_and_credit_is_atomic_with_audit_and_notification(
         self,
     ):
-        receipt, tx = await self.receipt()
+        receipt, transaction = await self.receipt()
         items = (await self.client.get('/api/admin/payment-issues', headers=self.auth)).json()[
             'items'
         ]
         self.assertEqual(items[0]['reason'], 'missing_reference')
-        self.assertEqual(items[0]['content'], tx.content)
+        self.assertEqual(items[0]['content'], transaction.content)
         self.assertEqual(
             (await self.client.get('/api/admin/overview', headers=self.auth)).json()['stats'][
                 'payment_issues'
@@ -119,8 +123,8 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(preview.json()['user_id'], 1)
         responses = await asyncio.gather(self.resolve(receipt['id']), self.resolve(receipt['id']))
-        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 409])
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
         self.notify.assert_awaited_once_with(1, 20000, self.topup['reference'], True)
         self.assertEqual(
             (await self.client.get('/api/admin/payment-issues', headers=self.auth)).json()['items'],
@@ -134,29 +138,33 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0]['admin_id'], 999)
         self.assertEqual(history[0]['resolved_reference'], self.topup['reference'])
         self.assertIsNotNone(history[0]['resolved_at'])
-        self.assertEqual(await self.db.apply_pay2s_transactions([tx], '123456789', 'ACB'), [])
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual(
+            await self.database.apply_pay2s_transactions([transaction], '123456789', 'ACB'), []
+        )
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
 
     async def test_expired_and_rejected_requests_can_be_reconciled(self):
-        for i, status in enumerate(('expired', 'rejected'), start=1):
-            topup = self.topup if i == 1 else await self.db.create_topup(2, 20000)
-            async with self.db.connect() as conn:
-                await conn.execute('UPDATE topups SET status=? WHERE id=?', (status, topup['id']))
-                await conn.commit()
-            receipt, _ = await self.receipt(content=topup['reference'], number=i)
+        for index, status in enumerate(('expired', 'rejected'), start=1):
+            topup = self.topup if index == 1 else await self.database.create_topup(2, 20000)
+            async with self.database.connect() as connection:
+                await connection.execute(
+                    'UPDATE topups SET status=? WHERE id=?', (status, topup['id'])
+                )
+                await connection.commit()
+            receipt, _ = await self.receipt(content=topup['reference'], number=index)
             response = await self.resolve(receipt['id'], reference=topup['reference'])
             self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
-        self.assertEqual((await self.db.user(2))['balance'], 20000)
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
+        self.assertEqual((await self.database.user(2))['balance'], 20000)
 
     async def test_wrong_amount_reference_and_already_credited_are_rejected_without_mutation(self):
         receipt, _ = await self.receipt(amount=25000)
         self.assertEqual((await self.resolve(receipt['id'])).status_code, 409)
         self.assertEqual((await self.resolve(receipt['id'], reference='UNKNOWN')).status_code, 404)
-        await self.db.process_topup(self.topup['id'], 999, True)
+        await self.database.process_topup(self.topup['id'], 999, True)
         other, _ = await self.receipt(number=2)
         self.assertEqual((await self.resolve(other['id'])).status_code, 409)
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
         self.assertEqual(
             len(
                 (await self.client.get('/api/admin/payment-issues', headers=self.auth)).json()[
@@ -173,13 +181,15 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_dismiss_preserves_wallet_and_original_reason_and_webhook_retry(self):
-        receipt, tx = await self.receipt(content='NAP99999')
+        receipt, transaction = await self.receipt(content='NAP99999')
         response = await self.resolve(receipt['id'], action='dismiss', reference='')
         self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.resolve(receipt['id'], action='dismiss')).status_code, 409)
-        self.assertEqual((await self.db.user(1))['balance'], 0)
+        self.assertEqual((await self.database.user(1))['balance'], 0)
         self.notify.assert_not_awaited()
-        self.assertEqual(await self.db.apply_pay2s_transactions([tx], '123456789', 'ACB'), [])
+        self.assertEqual(
+            await self.database.apply_pay2s_transactions([transaction], '123456789', 'ACB'), []
+        )
         history = (
             await self.client.get('/api/admin/payment-issues?resolved=true', headers=self.auth)
         ).json()['items']
@@ -187,11 +197,13 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0]['reason'], 'topup_not_found')
 
     async def test_competing_receipts_for_one_topup_credit_only_once(self):
-        a, _ = await self.receipt(number=1)
-        b, _ = await self.receipt(number=2)
-        results = await asyncio.gather(self.resolve(a['id']), self.resolve(b['id']))
-        self.assertEqual(sorted(r.status_code for r in results), [200, 409])
-        self.assertEqual((await self.db.user(1))['total_topup'], 20000)
+        first_receipt, _ = await self.receipt(number=1)
+        second_receipt, _ = await self.receipt(number=2)
+        results = await asyncio.gather(
+            self.resolve(first_receipt['id']), self.resolve(second_receipt['id'])
+        )
+        self.assertEqual(sorted(response.status_code for response in results), [200, 409])
+        self.assertEqual((await self.database.user(1))['total_topup'], 20000)
 
     async def test_webhook_and_admin_race_credit_only_once(self):
         receipt, _ = await self.receipt()
@@ -206,16 +218,16 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         )
         await asyncio.gather(
             self.resolve(receipt['id']),
-            self.db.apply_pay2s_transactions([matched], '123456789', 'ACB'),
+            self.database.apply_pay2s_transactions([matched], '123456789', 'ACB'),
         )
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
 
     async def test_resolution_requires_admin_csrf_and_a_note(self):
         receipt, _ = await self.receipt()
         path = f'/api/admin/payment-issues/{receipt["id"]}'
         body = {'action': 'dismiss', 'note': 'Checked bank'}
         self.assertEqual((await self.client.post(path + '/resolve', json=body)).status_code, 401)
-        customer = await self.db.get_or_create_api_key(1)
+        customer = await self.database.get_or_create_api_key(1)
         self.assertEqual(
             (
                 await self.client.post(
@@ -232,49 +244,51 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_destination_cannot_credit_and_audit_survives_reinit(self):
         receipt, _ = await self.receipt()
-        async with self.db.connect() as conn:
-            await conn.execute(
+        async with self.database.connect() as connection:
+            await connection.execute(
                 'UPDATE pay2s_transactions SET account_number=? WHERE id=?',
                 ('OTHER', receipt['id']),
             )
-            await conn.commit()
+            await connection.commit()
         self.assertEqual((await self.resolve(receipt['id'])).status_code, 409)
-        self.assertEqual((await self.db.user(1))['balance'], 0)
+        self.assertEqual((await self.database.user(1))['balance'], 0)
         self.assertEqual((await self.resolve(receipt['id'], action='dismiss')).status_code, 200)
-        await self.db.init()
-        self.assertEqual(len(await self.db.payment_issues(resolved=True)), 1)
+        await self.database.initialize()
+        self.assertEqual(len(await self.database.payment_issues(resolved=True)), 1)
 
     async def test_amount_mismatch_can_link_a_matching_request_without_breaking_webhook_retries(
         self,
     ):
-        receipt, tx = await self.receipt(content=self.topup['reference'], amount=25000)
-        matching = await self.db.create_topup(1, 25000)
+        receipt, transaction = await self.receipt(content=self.topup['reference'], amount=25000)
+        matching = await self.database.create_topup(1, 25000)
         result = await self.resolve(receipt['id'], reference=matching['reference'])
         self.assertEqual(result.status_code, 200, result.text)
-        self.assertEqual((await self.db.user(1))['balance'], 25000)
-        self.assertEqual(await self.db.apply_pay2s_transactions([tx], '123456789', 'ACB'), [])
-        history = (await self.db.payment_issues(resolved=True))[0]
+        self.assertEqual((await self.database.user(1))['balance'], 25000)
+        self.assertEqual(
+            await self.database.apply_pay2s_transactions([transaction], '123456789', 'ACB'), []
+        )
+        history = (await self.database.payment_issues(resolved=True))[0]
         self.assertEqual(history['reference'], self.topup['reference'])
         self.assertEqual(history['resolved_reference'], matching['reference'])
         self.assertEqual(history['reason'], 'amount_mismatch')
 
     async def test_audit_failure_rolls_back_wallet_receipt_and_topup_together(self):
         receipt, _ = await self.receipt()
-        async with self.db.connect() as conn:
-            await conn.execute("""CREATE TRIGGER fail_audit BEFORE INSERT ON payment_issue_resolutions
+        async with self.database.connect() as connection:
+            await connection.execute("""CREATE TRIGGER fail_audit BEFORE INSERT ON payment_issue_resolutions
                 BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
-            await conn.commit()
+            await connection.commit()
         with self.assertRaises(sqlite3.IntegrityError):
             await resolve_issue(
-                self.db,
-                self.cfg,
+                self.database,
+                self.configuration,
                 receipt['id'],
                 999,
                 'credit',
                 self.topup['reference'],
                 'Verified bank',
             )
-        self.assertEqual((await self.db.user(1))['balance'], 0)
-        self.assertEqual((await self.db.topups(user_id=1))[0]['status'], 'pending')
-        self.assertEqual(len(await self.db.payment_issues()), 1)
-        self.assertEqual(await self.db.payment_issues(resolved=True), [])
+        self.assertEqual((await self.database.user(1))['balance'], 0)
+        self.assertEqual((await self.database.topups(user_id=1))[0]['status'], 'pending')
+        self.assertEqual(len(await self.database.payment_issues()), 1)
+        self.assertEqual(await self.database.payment_issues(resolved=True), [])

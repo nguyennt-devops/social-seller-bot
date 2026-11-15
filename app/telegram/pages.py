@@ -11,14 +11,14 @@ from aiogram.types import CallbackQuery, Message
 
 from app.storage.database import Database
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 current_pages: ContextVar[PageSession | None] = ContextVar('telegram_pages', default=None)
 
 
 class PageSession:
-    def __init__(self, bot: Bot, db: Database, event: Message | CallbackQuery):
+    def __init__(self, bot: Bot, database: Database, event: Message | CallbackQuery):
         self.bot = bot
-        self.db = db
+        self.database = database
         self.event = event
         self.user_id = event.from_user.id
         self.prepared = False
@@ -30,19 +30,19 @@ class PageSession:
         if isinstance(self.event, Message):
             # Handlers have read/validated the input before rendering their response.
             # Use the same persistent queue so failed deletes are retried next time.
-            await self.db.remember_ui_page(self.user_id, self.event.message_id)
+            await self.database.remember_ui_page(self.user_id, self.event.message_id)
         else:
             source = self.event.message
             # Also retire menus sent before page tracking was introduced.
             # Order documents retain their Back button and must never be deleted.
             if isinstance(source, Message) and source.reply_markup and source.document is None:
-                await self.db.remember_ui_page(self.user_id, source.message_id)
+                await self.database.remember_ui_page(self.user_id, source.message_id)
         removed = []
-        for message_id in await self.db.ui_pages(self.user_id):
+        for message_id in await self.database.ui_pages(self.user_id):
             try:
                 await self.bot.delete_message(self.user_id, message_id)
-            except TelegramBadRequest as exc:
-                if 'message to delete not found' not in exc.message.lower():
+            except TelegramBadRequest as error:
+                if 'message to delete not found' not in error.message.lower():
                     try:
                         # Telegram may no longer allow deleting an older message.
                         await self.bot.edit_message_reply_markup(
@@ -53,20 +53,20 @@ class PageSession:
                             reason in edit_exc.message.lower()
                             for reason in ('message is not modified', 'message to edit not found')
                         ):
-                            log.warning('Could not retire old menu; user=%s', self.user_id)
+                            logger.warning('Could not retire old menu; user=%s', self.user_id)
                             continue
                     except TelegramAPIError:
-                        log.warning('Could not retire old menu; user=%s', self.user_id)
+                        logger.warning('Could not retire old menu; user=%s', self.user_id)
                         continue
             except TelegramAPIError:
-                log.warning('Could not delete old menu; user=%s', self.user_id)
+                logger.warning('Could not delete old menu; user=%s', self.user_id)
                 continue
             removed.append(message_id)
         if removed:
-            await self.db.forget_ui_pages(self.user_id, removed)
+            await self.database.forget_ui_pages(self.user_id, removed)
 
     async def remember(self, message: Message):
-        await self.db.remember_ui_page(self.user_id, message.message_id)
+        await self.database.remember_ui_page(self.user_id, message.message_id)
 
 
 async def send_page(event: Message | CallbackQuery, text: str, **options) -> Message:

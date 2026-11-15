@@ -5,7 +5,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from app.config import Config
-from app.i18n import tr
+from app.i18n import translate
 
 
 def code(value: str) -> str:
@@ -16,41 +16,45 @@ def block(value: str) -> str:
     return '<pre>' + escape(value) + '</pre>'
 
 
-def telegram_guide(cfg: Config, products: list[dict[str, Any]], api_key: str) -> str:
-    base = cfg.api_base_url.rstrip('/')
-    product = next((p for p in products if p['stock'] > 0), products[0] if products else None)
-    pid = product['id'] if product else 1
+def telegram_guide(configuration: Config, products: list[dict[str, Any]], api_key: str) -> str:
+    base = configuration.api_base_url.rstrip('/')
+    product = next(
+        (candidate_product for candidate_product in products if candidate_product['stock'] > 0),
+        products[0] if products else None,
+    )
+    product_id = product['id'] if product else 1
 
-    def link(action: str, **params: str | int) -> str:
-        query = urlencode({'api_key': api_key, **params})
+    def link(action: str, **parameters: str | int) -> str:
+        query = urlencode({'api_key': api_key, **parameters})
         return block(f'GET {base}/api/{action}?{query}')
 
     lines = [
-        tr('📘 <b>Hướng Dẫn Mua Qua API</b>'),
+        translate('📘 <b>Hướng Dẫn Mua Qua API</b>'),
         '',
-        tr('Sao chép đường dẫn cần dùng vào công cụ của bạn. Key đã được điền sẵn.'),
+        translate('Sao chép đường dẫn cần dùng vào công cụ của bạn. Key đã được điền sẵn.'),
         '',
-        code('api_key') + tr(': mã riêng dùng để mua bằng số dư của bạn. Giữ riêng key này.'),
-        code('product_id') + tr(': mã sản phẩm muốn mua.'),
-        code('quantity') + tr(': số lượng muốn mua (1–100).'),
-        code('order_id') + tr(': mã đơn hàng đã mua.'),
+        code('api_key')
+        + translate(': mã riêng dùng để mua bằng số dư của bạn. Giữ riêng key này.'),
+        code('product_id') + translate(': mã sản phẩm muốn mua.'),
+        code('quantity') + translate(': số lượng muốn mua (1–100).'),
+        code('order_id') + translate(': mã đơn hàng đã mua.'),
         '',
-        tr('<b>1. Xem Số Dư</b>'),
+        translate('<b>1. Xem Số Dư</b>'),
         link('balance'),
         '',
-        tr('<b>2. Xem Sản Phẩm</b>'),
+        translate('<b>2. Xem Sản Phẩm</b>'),
         link('products'),
         '',
-        tr('<b>3. Xem Số Lượng Còn Lại</b>'),
-        link('stock', product_id=pid),
+        translate('<b>3. Xem Số Lượng Còn Lại</b>'),
+        link('stock', product_id=product_id),
         '',
-        tr('<b>4. Mua Hàng</b>'),
-        link('buy', product_id=pid, quantity=1),
+        translate('<b>4. Mua Hàng</b>'),
+        link('buy', product_id=product_id, quantity=1),
         '',
-        tr('<b>5. Xem Các Đơn Đã Mua</b>'),
+        translate('<b>5. Xem Các Đơn Đã Mua</b>'),
         link('orders'),
         '',
-        tr('<b>6. Nhận Lại Hàng Đã Mua</b>'),
+        translate('<b>6. Nhận Lại Hàng Đã Mua</b>'),
         link('order', order_id='ORD-20260928-63AB'),
     ]
     return '\n'.join(lines)

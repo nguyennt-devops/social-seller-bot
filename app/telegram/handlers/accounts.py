@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.api.guide import telegram_guide
 from app.errors import ShopError
-from app.i18n import tr
+from app.i18n import translate
 from app.telegram.context import HandlerGroup
 from app.telegram.pages import send_page
 from app.telegram.ui import back_menu, keyboard, main_menu, money, present, support_footer, user_of
@@ -19,10 +19,10 @@ class AccountHandlers(HandlerGroup):
 
     async def api_key(self, event, state: FSMContext):
         await state.clear()
-        key = await self.db.get_or_create_api_key(user_of(event).id)
+        key = await self.database.get_or_create_api_key(user_of(event).id)
         await send_page(
             event,
-            tr(
+            translate(
                 '🔌 <b>API Mua Hàng</b>\n'
                 '\n'
                 'Key của bạn:\n'
@@ -35,9 +35,12 @@ class AccountHandlers(HandlerGroup):
                 'Bấm Hướng dẫn sử dụng để xem cách mua.',
                 p0=escape(key),
             )
-            + support_footer(self.cfg),
+            + support_footer(self.configuration),
             reply_markup=keyboard(
-                [[(tr('📘 Hướng Dẫn Sử Dụng'), 'api:docs')], [(tr('← Menu Chính'), 'menu:home')]]
+                [
+                    [(translate('📘 Hướng Dẫn Sử Dụng'), 'api:docs')],
+                    [(translate('← Menu Chính'), 'menu:home')],
+                ]
             ),
             protect_content=True,
         )
@@ -45,18 +48,22 @@ class AccountHandlers(HandlerGroup):
     async def api_docs(self, event, state: FSMContext, product_id: int | None = None):
         await state.clear()
         if product_id is None:
-            products = [dict(row) for row in await self.db.products(limit=8)]
+            products = [dict(row) for row in await self.database.products(limit=8)]
         else:
-            product = await self.db.product(product_id)
+            product = await self.database.product(product_id)
             if product is None or not product['active']:
-                raise ShopError(tr('Sản phẩm không còn được bán.'))
+                raise ShopError(translate('Sản phẩm không còn được bán.'))
             products = [dict(product)]
-        key = await self.db.get_or_create_api_key(user_of(event).id)
-        text = telegram_guide(self.cfg, products, key) + support_footer(self.cfg)
+        key = await self.database.get_or_create_api_key(user_of(event).id)
+        text = telegram_guide(self.configuration, products, key) + support_footer(
+            self.configuration
+        )
         builder = InlineKeyboardBuilder()
         builder.row(
             InlineKeyboardButton(
-                text=tr('← Quay Lại') if product_id is not None else tr('← Menu Chính'),
+                text=translate('← Quay Lại')
+                if product_id is not None
+                else translate('← Menu Chính'),
                 callback_data=f'product:{product_id}' if product_id is not None else 'menu:home',
             )
         )
@@ -64,25 +71,25 @@ class AccountHandlers(HandlerGroup):
 
     async def home(self, event, state: FSMContext):
         await state.clear()
-        await self.db.get_or_create_api_key(user_of(event).id)
-        text = tr(
+        await self.database.get_or_create_api_key(user_of(event).id)
+        text = translate(
             '👋 <b>Chào {p0}!</b>\n\nChào mừng bạn đến với <b>{p1}</b>.\n\n',
             p0=escape(user_of(event).first_name),
-            p1=escape(self.cfg.shop_name),
+            p1=escape(self.configuration.shop_name),
         )
-        if self.cfg.welcome_note:
-            text += escape(self.cfg.welcome_note) + '\n\n'
-        text += tr('Chọn Sản phẩm để mua hàng hoặc xem các mục bên dưới.')
+        if self.configuration.welcome_note:
+            text += escape(self.configuration.welcome_note) + '\n\n'
+        text += translate('Chọn Sản phẩm để mua hàng hoặc xem các mục bên dưới.')
         await present(event, text, main_menu())
 
     async def balance(self, event, state: FSMContext):
         await state.clear()
-        user = await self.db.user(user_of(event).id)
+        user = await self.database.user(user_of(event).id)
         if user is None:
-            raise ShopError(tr('Chưa có tài khoản ví. Vui lòng dùng /start rồi thử lại.'))
+            raise ShopError(translate('Chưa có tài khoản ví. Vui lòng dùng /start rồi thử lại.'))
         await present(
             event,
-            tr(
+            translate(
                 '💰 <b>Số Dư Của Bạn</b>\n'
                 '\n'
                 'Hiện có: <b>{p0}</b>\n'

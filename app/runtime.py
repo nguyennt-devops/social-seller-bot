@@ -12,41 +12,41 @@ from aiogram.types import LinkPreviewOptions
 
 from app.api.application import create_app
 from app.config import load_config
-from app.i18n import tr, using_language
+from app.i18n import translate, using_language
 from app.payments.usdt_bep20 import UsdtBep20Watcher
 from app.storage.database import Database
 from app.telegram.commands import setup_commands
 from app.telegram.shop import Shop
 from app.telegram.ui import money
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 async def start_services(bot: Bot, shop: Shop):
     dispatcher = shop.dispatcher()
 
     async def notify_topup(user_id: int, amount: int, reference: str):
-        user = await shop.db.user(user_id)
+        user = await shop.database.user(user_id)
         with using_language(user['language'] if user else 'vi'):
             message = await bot.send_message(
                 user_id,
-                tr(
+                translate(
                     '✅ Nạp tiền thành công\nĐã cộng: <b>{p0}</b>\n'
                     'Mã nạp: {p1}\n\nDùng /balance để xem số dư.',
                     p0=money(amount),
                     p1=reference,
                 ),
             )
-            await shop.db.remember_ui_page(user_id, message.message_id)
+            await shop.database.remember_ui_page(user_id, message.message_id)
 
     usdt_watcher = UsdtBep20Watcher(
-        shop.cfg,
-        shop.db,
+        shop.configuration,
+        shop.database,
         notify_topup=notify_topup,
-        interval=float(shop.cfg.usdt_poll_interval),
+        interval=float(shop.configuration.usdt_poll_interval),
     )
 
-    if not shop.cfg.api_enabled:
+    if not shop.configuration.api_enabled:
         await usdt_watcher.start()
         try:
             await dispatcher.start_polling(bot, close_bot_session=False)
@@ -55,25 +55,27 @@ async def start_services(bot: Bot, shop: Shop):
         return
 
     async def notify_topup_decision(user_id: int, amount: int, reference: str, approve: bool):
-        user = await shop.db.user(user_id)
+        user = await shop.database.user(user_id)
         with using_language(user['language'] if user else 'vi'):
-            action = tr('đã được cộng ví') if approve else tr('đã bị từ chối')
+            action = translate('đã được cộng ví') if approve else translate('đã bị từ chối')
             message = await bot.send_message(
                 user_id,
-                tr('Yêu cầu nạp {p0} ({p1}) {p2}.', p0=reference, p1=money(amount), p2=action),
+                translate(
+                    'Yêu cầu nạp {p0} ({p1}) {p2}.', p0=reference, p1=money(amount), p2=action
+                ),
             )
-            await shop.db.remember_ui_page(user_id, message.message_id)
+            await shop.database.remember_ui_page(user_id, message.message_id)
 
     server = uvicorn.Server(
         uvicorn.Config(
             create_app(
-                shop.cfg,
-                shop.db,
+                shop.configuration,
+                shop.database,
                 notify_topup=notify_topup,
                 notify_topup_decision=notify_topup_decision,
             ),
-            host=shop.cfg.api_bind_host,
-            port=shop.cfg.api_bind_port,
+            host=shop.configuration.api_bind_host,
+            port=shop.configuration.api_bind_port,
             access_log=False,
             log_level='info',
         )
@@ -86,7 +88,7 @@ async def start_services(bot: Bot, shop: Shop):
                 await api_task
                 raise RuntimeError('API failed to start')
             await asyncio.sleep(0.05)
-        log.info('API ready at %s', shop.cfg.api_base_url)
+        logger.info('API ready at %s', shop.configuration.api_base_url)
         await usdt_watcher.start()
         polling_task = asyncio.create_task(
             dispatcher.start_polling(
@@ -115,18 +117,18 @@ async def start_services(bot: Bot, shop: Shop):
 
 
 async def main():
-    cfg = load_config()
-    db = Database(cfg.db_path)
-    await db.init()
-    shop = Shop(cfg, db)
+    configuration = load_config()
+    database = Database(configuration.database_path)
+    await database.initialize()
+    shop = Shop(configuration, database)
     async with Bot(
-        cfg.bot_token,
+        configuration.bot_token,
         default=DefaultBotProperties(
             parse_mode=ParseMode.HTML,
             link_preview=LinkPreviewOptions(is_disabled=True),
         ),
     ) as bot:
-        await setup_commands(bot, cfg.admin_ids)
+        await setup_commands(bot, configuration.admin_ids)
         # Long polling; preserve queued updates and do not change webhook configuration silently.
         webhook = await bot.get_webhook_info()
         if webhook.url:
@@ -142,10 +144,15 @@ def run_bot():
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
-    except (ValueError, OSError) as exc:
-        raise SystemExit(str(exc))
+    except (ValueError, OSError) as error:
+        raise SystemExit(str(error))
 
 
 def run_api():
-    cfg = load_config()
-    uvicorn.run(create_app(cfg), host=cfg.api_bind_host, port=cfg.api_bind_port, access_log=False)
+    configuration = load_config()
+    uvicorn.run(
+        create_app(configuration),
+        host=configuration.api_bind_host,
+        port=configuration.api_bind_port,
+        access_log=False,
+    )

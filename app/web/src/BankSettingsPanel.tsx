@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Building2, Check, CreditCard, Save } from "lucide-react";
-import { message } from "./api";
+import { getErrorMessage } from "./formatting";
 import type { Overview } from "./types";
 import "./bank-settings.css";
 
@@ -126,7 +126,7 @@ export default function BankSettingsPanel({
           try {
             await save(body);
           } catch (error) {
-            setError(message(error));
+            setError(getErrorMessage(error));
           } finally {
             setSaving(false);
           }

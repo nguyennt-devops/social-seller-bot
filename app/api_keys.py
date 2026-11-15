@@ -42,10 +42,10 @@ class ApiKeyVault:
                 temporary.unlink(missing_ok=True)
         try:
             self.cipher = Fernet(path.read_bytes())
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError) as error:
             raise RuntimeError(
                 'Cannot read API key encryption file; restore the original ' + path.name
-            ) from exc
+            ) from error
 
     def encrypt(self, key: str) -> str:
         return self.cipher.encrypt(key.encode('utf-8')).decode('ascii')
@@ -53,10 +53,10 @@ class ApiKeyVault:
     def decrypt(self, encrypted_key: str) -> str:
         try:
             key = self.cipher.decrypt(encrypted_key.encode('ascii')).decode('utf-8')
-        except (InvalidToken, UnicodeError) as exc:
+        except (InvalidToken, UnicodeError) as error:
             raise RuntimeError(
                 'Cannot decrypt API key; restore the original encryption file and database'
-            ) from exc
+            ) from error
         if not valid_api_key(key):
             raise RuntimeError('Stored API key has an unsupported format')
         return key

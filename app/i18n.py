@@ -39,7 +39,7 @@ def using_language(language: str):
         current_language.reset(token)
 
 
-def tr(source: str, **values) -> str:
+def translate(source: str, **values) -> str:
     text = ENGLISH.get(source, source) if current_language.get() == 'en' else source
     return text.format(**values) if values else text
 
@@ -53,6 +53,6 @@ def translate_error(message: str) -> str:
         match = pattern.fullmatch(message)
         if match:
             return translation.format(
-                **{name: tr(value) for name, value in match.groupdict().items()}
+                **{name: translate(value) for name, value in match.groupdict().items()}
             )
     return message

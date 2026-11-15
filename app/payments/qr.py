@@ -39,7 +39,7 @@ def _encode_png(image: Image.Image) -> bytes:
 
 
 def _frame_qr(
-    qr: Image.Image,
+    qr_image: Image.Image,
     *,
     outside: int = 32,
     padding: int = 16,
@@ -47,7 +47,10 @@ def _frame_qr(
     outline: str = '#c2ddff',
 ) -> bytes:
     """Frame an unscaled QR, preserving its modules and quiet zone."""
-    width, height = qr.width + 2 * (outside + padding), qr.height + 2 * (outside + padding)
+    width, height = (
+        qr_image.width + 2 * (outside + padding),
+        qr_image.height + 2 * (outside + padding),
+    )
     bounds = (outside, outside, width - outside - 1, height - outside - 1)
     card = Image.new('RGBA', (width, height), background)
     shadow = Image.new('RGBA', card.size)
@@ -58,7 +61,7 @@ def _frame_qr(
     ImageDraw.Draw(card).rounded_rectangle(
         bounds, radius=26, fill='white', outline=outline, width=2
     )
-    card.paste(qr, (outside + padding, outside + padding))
+    card.paste(qr_image, (outside + padding, outside + padding))
     return _encode_png(card)
 
 
@@ -73,8 +76,8 @@ def extract_qr_image(result: object) -> bytes:
         raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.')
     try:
         image = base64.b64decode(url[len(prefix) :], validate=True)
-    except (ValueError, binascii.Error) as exc:
-        raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.') from exc
+    except (ValueError, binascii.Error) as error:
+        raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.') from error
     if not image.startswith(bytes.fromhex('89504e470d0a1a0a')):
         raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.')
     return image
@@ -87,14 +90,14 @@ def frame_qr_image(image: bytes) -> bytes:
             if opened.width * opened.height > MAX_QR_IMAGE_PIXELS:
                 raise PaymentQRError('Ảnh QR từ Pay2S quá lớn. Vui lòng thử lại.')
             rgba = opened.convert('RGBA')
-        qr = Image.new('RGBA', rgba.size, 'white')
-        qr.alpha_composite(rgba)
-        qr = qr.convert('RGB')
-        return _frame_qr(qr)
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        if isinstance(exc, PaymentQRError):
+        qr_image = Image.new('RGBA', rgba.size, 'white')
+        qr_image.alpha_composite(rgba)
+        qr_image = qr_image.convert('RGB')
+        return _frame_qr(qr_image)
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        if isinstance(error, PaymentQRError):
             raise
-        raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.') from exc
+        raise PaymentQRError('Pay2S trả về ảnh QR không hợp lệ. Vui lòng thử lại.') from error
 
 
 async def generate_bank_qr(
@@ -121,10 +124,10 @@ async def generate_bank_qr(
                     if len(raw) > MAX_QR_RESPONSE_BYTES:
                         raise PaymentQRError('Ảnh QR từ Pay2S quá lớn. Vui lòng thử lại.')
                 result = json.loads(raw)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-        if isinstance(exc, PaymentQRError):
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+        if isinstance(error, PaymentQRError):
             raise
-        raise PaymentQRError('Chưa kết nối được Pay2S để tạo QR. Vui lòng thử lại.') from exc
+        raise PaymentQRError('Chưa kết nối được Pay2S để tạo QR. Vui lòng thử lại.') from error
     return await asyncio.to_thread(frame_qr_image, extract_qr_image(result))
 
 
@@ -133,10 +136,12 @@ def render_usdt_qr_png(wallet_address: str) -> bytes:
     address = wallet_address.strip()
     if not valid_bep20_address(address):
         raise PaymentQRError('Địa chỉ ví BEP-20 không hợp lệ để tạo mã QR.')
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=10, border=4)
-    qr.add_data(address, optimize=0)
-    qr.make(fit=True)
-    image = qr.make_image(fill_color=(18, 20, 23), back_color='white').convert('RGBA')
+    qr_image = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=10, border=4
+    )
+    qr_image.add_data(address, optimize=0)
+    qr_image.make(fit=True)
+    image = qr_image.make_image(fill_color=(18, 20, 23), back_color='white').convert('RGBA')
     _draw_usdt_center_badge(image, image.width // 2, image.height // 2, diameter=68)
     return _frame_qr(image, outside=24, padding=0, background='#f6f8fa', outline='#e8e0c8')
 
@@ -178,43 +183,53 @@ def _draw_usdt_center_badge(
     )
 
     # White diamond / shield polygon inside the teal circle
-    cx = badge_size / 2
-    cy = badge_size / 2
-    r = badge_size / 2 - ring
+    badge_center_x = badge_size / 2
+    badge_center_y = badge_size / 2
+    badge_radius = badge_size / 2 - ring
     diamond = [
-        (cx - r * 0.46, cy - r * 0.44),
-        (cx + r * 0.46, cy - r * 0.44),
-        (cx + r * 0.68, cy - r * 0.08),
-        (cx, cy + r * 0.64),
-        (cx - r * 0.68, cy - r * 0.08),
+        (badge_center_x - badge_radius * 0.46, badge_center_y - badge_radius * 0.44),
+        (badge_center_x + badge_radius * 0.46, badge_center_y - badge_radius * 0.44),
+        (badge_center_x + badge_radius * 0.68, badge_center_y - badge_radius * 0.08),
+        (badge_center_x, badge_center_y + badge_radius * 0.64),
+        (badge_center_x - badge_radius * 0.68, badge_center_y - badge_radius * 0.08),
     ]
     draw.polygon(diamond, fill=(255, 255, 255, 255))
 
     # Teal Tether 'T' + horizontal oval inside the white diamond
     teal = (14, 147, 132, 255)
-    bar_w = r * 0.62
-    bar_h = max(4, r * 0.13)
-    top_y = cy - r * 0.28
+    bar_w = badge_radius * 0.62
+    bar_h = max(4, badge_radius * 0.13)
+    top_y = badge_center_y - badge_radius * 0.28
     # Top horizontal bar of T
     draw.rounded_rectangle(
-        (cx - bar_w / 2, top_y, cx + bar_w / 2, top_y + bar_h),
+        (badge_center_x - bar_w / 2, top_y, badge_center_x + bar_w / 2, top_y + bar_h),
         radius=bar_h / 2,
         fill=teal,
     )
     # Vertical stem of T
-    stem_w = max(4, r * 0.14)
+    stem_w = max(4, badge_radius * 0.14)
     draw.rounded_rectangle(
-        (cx - stem_w / 2, top_y, cx + stem_w / 2, cy + r * 0.28),
+        (
+            badge_center_x - stem_w / 2,
+            top_y,
+            badge_center_x + stem_w / 2,
+            badge_center_y + badge_radius * 0.28,
+        ),
         radius=stem_w / 2,
         fill=teal,
     )
     # Horizontal ellipse ring around the stem
-    oval_w = r * 0.72
-    oval_h = r * 0.22
-    oval_cy = cy - r * 0.02
-    stroke = max(3, int(r * 0.085))
+    oval_w = badge_radius * 0.72
+    oval_h = badge_radius * 0.22
+    oval_cy = badge_center_y - badge_radius * 0.02
+    stroke = max(3, int(badge_radius * 0.085))
     draw.ellipse(
-        (cx - oval_w / 2, oval_cy - oval_h / 2, cx + oval_w / 2, oval_cy + oval_h / 2),
+        (
+            badge_center_x - oval_w / 2,
+            oval_cy - oval_h / 2,
+            badge_center_x + oval_w / 2,
+            oval_cy + oval_h / 2,
+        ),
         outline=teal,
         width=stroke,
     )

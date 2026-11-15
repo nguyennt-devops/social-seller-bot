@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from app.config import Config
 from app.constants import LOCAL_TZ
 from app.errors import ShopError
-from app.i18n import tr
+from app.i18n import translate
 from app.telegram.pages import send_page
 
 
@@ -18,17 +18,17 @@ def money(value: int) -> str:
     return f'{value:,}'.replace(',', '.')
 
 
-def support_link(cfg: Config) -> str:
-    if not cfg.support_url:
-        return escape(tr(cfg.support))
-    url = escape(cfg.support_url, quote=True)
+def support_link(configuration: Config) -> str:
+    if not configuration.support_url:
+        return escape(translate(configuration.support))
+    url = escape(configuration.support_url, quote=True)
     return f'<a href="{url}">{url}</a>'
 
 
-def support_footer(cfg: Config) -> str:
-    if not cfg.support_url:
+def support_footer(configuration: Config) -> str:
+    if not configuration.support_url:
         return ''
-    return '\n\n' + tr('Liên hệ admin: {p0}', p0=support_link(cfg))
+    return '\n\n' + translate('Liên hệ admin: {p0}', p0=support_link(configuration))
 
 
 def date(value: int) -> str:
@@ -45,36 +45,21 @@ def keyboard(rows: Sequence[Sequence[tuple[str, str]]]) -> InlineKeyboardMarkup:
 
 
 def back_menu() -> InlineKeyboardMarkup:
-    return keyboard([[(tr('← Menu Chính'), 'menu:home')]])
-
-
-def message_of(event: Message | CallbackQuery) -> Message:
-    message = event.message if isinstance(event, CallbackQuery) else event
-    if not isinstance(message, Message):
-        raise ShopError(
-            tr('Tin nhắn không còn truy cập được. Vui lòng dùng /start để mở menu mới.')
-        )
-    return message
+    return keyboard([[(translate('← Menu Chính'), 'menu:home')]])
 
 
 def user_of(event: Message | CallbackQuery) -> User:
     user = event.from_user
     if user is None:
         raise ShopError(
-            tr('Không xác định được tài khoản Telegram. Vui lòng mở chat riêng với bot.')
+            translate('Không xác định được tài khoản Telegram. Vui lòng mở chat riêng với bot.')
         )
     return user
 
 
-def text_of(message: Message) -> str:
-    if message.text is None:
-        raise ShopError(tr('Vui lòng gửi nội dung bằng văn bản.'))
-    return message.text
-
-
 def callback_data(call: CallbackQuery) -> str:
     if call.data is None:
-        raise ShopError(tr('Nút không còn hợp lệ. Vui lòng dùng /start để mở menu mới.'))
+        raise ShopError(translate('Nút không còn hợp lệ. Vui lòng dùng /start để mở menu mới.'))
     return call.data
 
 
@@ -94,10 +79,16 @@ async def present(
 def main_menu() -> InlineKeyboardMarkup:
     return keyboard(
         [
-            [(tr('🛍 Sản Phẩm'), 'menu:products'), (tr('💎 Số Dư'), 'menu:balance')],
-            [(tr('⚡ Nạp Tiền'), 'menu:topup'), (tr('🧾 Lịch Sử Mua'), 'menu:history')],
-            [(tr('📚 Hướng Dẫn'), 'menu:guide'), (tr('🛟 Bảo Hành'), 'menu:warranty')],
-            [(tr('🔌 API Mua Hàng'), 'menu:api')],
-            [(tr('🌐 Ngôn Ngữ'), 'menu:language')],
+            [(translate('🛍 Sản Phẩm'), 'menu:products'), (translate('💎 Số Dư'), 'menu:balance')],
+            [
+                (translate('⚡ Nạp Tiền'), 'menu:topup'),
+                (translate('🧾 Lịch Sử Mua'), 'menu:history'),
+            ],
+            [
+                (translate('📚 Hướng Dẫn'), 'menu:guide'),
+                (translate('🛟 Bảo Hành'), 'menu:warranty'),
+            ],
+            [(translate('🔌 API Mua Hàng'), 'menu:api')],
+            [(translate('🌐 Ngôn Ngữ'), 'menu:language')],
         ]
     )

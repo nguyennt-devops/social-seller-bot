@@ -40,8 +40,8 @@ export interface PaymentTarget extends Topup {
   username: string;
   status: string;
 }
-export interface Page<T> {
-  items: T[];
+export interface Page<ResponseBody> {
+  items: ResponseBody[];
   has_more: boolean;
 }
 export type TransactionStatus =

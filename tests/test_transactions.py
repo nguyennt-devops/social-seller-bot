@@ -15,19 +15,20 @@ from app.storage.reconciliation import resolve_issue
 class TransactionsTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Database(str(Path(self.temp.name) / 'test.db'))
-        await self.db.init()
-        await self.db.ensure_user(1, 'customer', 'Nguyễn Đăng')
-        await self.db.ensure_user(999, 'admin', 'Admin')
-        self.cfg = Config(
+        self.database = Database(str(Path(self.temp.name) / 'test.db'))
+        await self.database.initialize()
+        await self.database.ensure_user(1, 'customer', 'Nguyễn Đăng')
+        await self.database.ensure_user(999, 'admin', 'Admin')
+        self.configuration = Config(
             bot_token='123456:TEST',
             admin_ids=frozenset({999}),
             bank_account='123',
             pay2s_gateway='ACB',
         )
-        self.auth = {'Authorization': 'Bearer ' + await self.db.get_or_create_api_key(999)}
+        self.auth = {'Authorization': 'Bearer ' + await self.database.get_or_create_api_key(999)}
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(create_app(self.cfg, self.db)), base_url='http://test'
+            transport=httpx.ASGITransport(create_app(self.configuration, self.database)),
+            base_url='http://test',
         )
 
     async def asyncTearDown(self):
@@ -42,7 +43,7 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         return response.json()
 
     async def receipt(self, reference='', amount=20000, number=1):
-        tx = Pay2STransaction(
+        transaction = Pay2STransaction(
             id=f'PAY-{number}',
             gateway='ACB',
             transactionNumber=f'BANK-{number}',
@@ -51,12 +52,12 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
             transferType='IN',
             transferAmount=amount,
         )
-        await self.db.apply_pay2s_transactions([tx], '123', 'ACB')
-        return tx
+        await self.database.apply_pay2s_transactions([transaction], '123', 'ACB')
+        return transaction
 
     async def test_empty_ledger_requires_admin_and_valid_filters(self):
         self.assertEqual((await self.client.get('/api/admin/transactions')).status_code, 401)
-        key = await self.db.get_or_create_api_key(1)
+        key = await self.database.get_or_create_api_key(1)
         self.assertEqual(
             (
                 await self.client.get(
@@ -79,20 +80,20 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['summary']['credited_amount'], 0)
 
     async def test_all_statuses_include_unpaid_expiry_and_automatic_credit_without_duplicates(self):
-        paid = await self.db.create_topup(1, 20000)
+        paid = await self.database.create_topup(1, 20000)
         await self.receipt(paid['reference'])
-        await self.db.create_topup(1, 30000)
-        expired = await self.db.create_topup(1, 40000)
-        review = await self.db.create_topup(1, 50000)
-        async with self.db.connect() as conn:
-            await conn.execute(
+        await self.database.create_topup(1, 30000)
+        expired = await self.database.create_topup(1, 40000)
+        review = await self.database.create_topup(1, 50000)
+        async with self.database.connect() as connection:
+            await connection.execute(
                 'UPDATE topups SET expires_at=? WHERE id IN (?,?)',
                 (int(time.time()) - 1, expired['id'], review['id']),
             )
-            await conn.commit()
+            await connection.commit()
         await self.receipt(review['reference'], 50000, 2)
-        rejected = await self.db.create_topup(1, 60000)
-        await self.db.process_topup(rejected['id'], 999, False)
+        rejected = await self.database.create_topup(1, 60000)
+        await self.database.process_topup(rejected['id'], 999, False)
         result = await self.get()
         self.assertEqual(
             result['summary'],
@@ -118,8 +119,8 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get(status='review'))['items'][0]['reason'], 'topup_expired')
 
     async def test_missing_reference_and_manual_credit_are_preserved(self):
-        manual = await self.db.create_topup(1, 20000)
-        await self.db.process_topup(manual['id'], 999, True)
+        manual = await self.database.create_topup(1, 20000)
+        await self.database.process_topup(manual['id'], 999, True)
         await self.receipt(number=1)
         result = await self.get()
         self.assertEqual(result['summary']['success'], 1)
@@ -134,12 +135,12 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['summary']['closed'], 1)
 
     async def test_reconciliation_is_visible_once_and_retains_audit(self):
-        topup = await self.db.create_topup(1, 20000)
+        topup = await self.database.create_topup(1, 20000)
         await self.receipt('NAP999999')
         issue = (await self.get())['items'][0]
         await resolve_issue(
-            self.db,
-            self.cfg,
+            self.database,
+            self.configuration,
             issue['payment']['id'],
             999,
             'credit',
@@ -156,11 +157,11 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get())['summary']['total'], 1)
 
     async def test_search_is_accent_insensitive_parameterized_and_paginated(self):
-        for i in range(25):
-            await self.db.create_topup(1, 10000 + i)
-            async with self.db.connect() as conn:
-                await conn.execute("UPDATE topups SET status='expired'")
-                await conn.commit()
+        for index in range(25):
+            await self.database.create_topup(1, 10000 + index)
+            async with self.database.connect() as connection:
+                await connection.execute("UPDATE topups SET status='expired'")
+                await connection.commit()
         first = await self.get(q='nguyen dang')
         second = await self.get(q='NGUYỄN ĐĂNG', offset=20)
         self.assertEqual(first['total'], 25)
@@ -175,32 +176,32 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get(q=first['items'][0]['reference']))['total'], 1)
 
     async def test_dismissed_receipt_and_webhook_retries_do_not_create_duplicate_entries(self):
-        topup = await self.db.create_topup(1, 20000)
-        tx = await self.receipt(topup['reference'], 25000)
+        topup = await self.database.create_topup(1, 20000)
+        transaction = await self.receipt(topup['reference'], 25000)
         issue = (await self.get())['items'][0]
         await resolve_issue(
-            self.db,
-            self.cfg,
+            self.database,
+            self.configuration,
             issue['payment']['id'],
             999,
             'dismiss',
             '',
             'Closed after verification',
         )
-        await self.db.apply_pay2s_transactions([tx], '123', 'ACB')
+        await self.database.apply_pay2s_transactions([transaction], '123', 'ACB')
         result = await self.get()
         self.assertEqual(result['summary']['total'], 1)
         self.assertEqual(result['items'][0]['status'], 'closed')
         self.assertEqual(result['summary']['credited_amount'], 0)
 
     async def test_legacy_receipts_gain_reference_before_indexes_are_created(self):
-        topup = await self.db.create_topup(1, 20000)
+        topup = await self.database.create_topup(1, 20000)
         await self.receipt(topup['reference'], 25000)
-        async with self.db.connect() as conn:
-            await conn.execute('DROP INDEX idx_pay2s_reference')
-            await conn.execute('ALTER TABLE pay2s_transactions DROP COLUMN reference')
-            await conn.commit()
-        await self.db.init()
+        async with self.database.connect() as connection:
+            await connection.execute('DROP INDEX idx_pay2s_reference')
+            await connection.execute('ALTER TABLE pay2s_transactions DROP COLUMN reference')
+            await connection.commit()
+        await self.database.initialize()
         result = await self.get(status='review')
         self.assertEqual(result['total'], 1)
         self.assertEqual(result['items'][0]['reference'], topup['reference'])
@@ -208,9 +209,9 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
     async def test_outgoing_transfers_are_excluded_and_wrong_destination_does_not_hide_pending_request(
         self,
     ):
-        topup = await self.db.create_topup(1, 20000)
+        topup = await self.database.create_topup(1, 20000)
         for number, direction, account in ((1, 'OUT', '123'), (2, 'IN', 'OTHER')):
-            tx = Pay2STransaction(
+            transaction = Pay2STransaction(
                 id=f'IGNORED-{number}',
                 gateway='ACB',
                 transactionNumber=f'IGNORED-{number}',
@@ -219,7 +220,7 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
                 transferType=direction,
                 transferAmount=20000,
             )
-            await self.db.apply_pay2s_transactions([tx], '123', 'ACB')
+            await self.database.apply_pay2s_transactions([transaction], '123', 'ACB')
         result = await self.get()
         self.assertEqual(result['summary']['total'], 2)
         self.assertEqual(result['summary']['pending'], 1)

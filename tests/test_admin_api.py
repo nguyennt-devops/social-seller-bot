@@ -16,20 +16,24 @@ from app.storage.database import Database
 class AdminApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Database(str(Path(self.temp.name) / 'shop.db'))
-        await self.db.init()
+        self.database = Database(str(Path(self.temp.name) / 'shop.db'))
+        await self.database.initialize()
         self.keys = {}
-        for uid in (1, 999):
-            await self.db.ensure_user(uid, f'user{uid}', f'User {uid}')
-            self.keys[uid] = await self.db.get_or_create_api_key(uid)
-        self.cfg = Config(bot_token='123456:TEST_ONLY', admin_ids=frozenset({999}))
+        for user_id in (1, 999):
+            await self.database.ensure_user(user_id, f'user{user_id}', f'User {user_id}')
+            self.keys[user_id] = await self.database.get_or_create_api_key(user_id)
+        self.configuration = Config(bot_token='123456:TEST_ONLY', admin_ids=frozenset({999}))
         self.notifier = AsyncMock()
-        self.app = create_app(self.cfg, self.db, notify_topup_decision=self.notifier)
+        self.app = create_app(
+            self.configuration, self.database, notify_topup_decision=self.notifier
+        )
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app), base_url='http://test'
         )
         self.auth = {'Authorization': 'Bearer ' + self.keys[999]}
-        self.pid = await self.db.add_product('Mail', 'Description', 25000, format='Email|Password')
+        self.product_id = await self.database.add_product(
+            'Mail', 'Description', 25000, format='Email|Password'
+        )
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -44,10 +48,10 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             ('GET', '/topups', None),
             ('GET', '/payment-issues', None),
             ('POST', '/products', {'name': 'Test', 'price': 1}),
-            ('DELETE', f'/products/{self.pid}', None),
+            ('DELETE', f'/products/{self.product_id}', None),
             (
                 'PATCH',
-                f'/products/{self.pid}',
+                f'/products/{self.product_id}',
                 {
                     'price': 1,
                     'active': True,
@@ -80,12 +84,12 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, expected, response.text)
         for headers, expected in (({}, 401), ({'Authorization': 'Bearer ' + self.keys[1]}, 403)):
             response = await self.client.post(
-                f'/api/admin/products/{self.pid}/inventory',
+                f'/api/admin/products/{self.product_id}/inventory',
                 content=b'a@b.com|pw',
                 headers={**headers, 'X-Product-Format': 'Email|Password'},
             )
             self.assertEqual(response.status_code, expected)
-        self.assertEqual(len(await self.db.products(False, limit=-1)), 1)
+        self.assertEqual(len(await self.database.products(False, limit=-1)), 1)
 
     async def test_verify_accepts_only_an_existing_admin_key(self):
         response = await self.client.post('/api/admin/auth/verify', headers=self.auth)
@@ -135,8 +139,10 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         overview = (await self.client.get('/api/admin/overview', headers=self.auth)).json()
         self.assertEqual(overview['settings']['bank_account'], '0012345')
         self.assertEqual(overview['settings']['usdt_vnd_rate'], 27000)
-        restarted = Database(self.db.path)
-        self.assertEqual((await restarted.payment_settings(self.cfg))['bank_account'], '0012345')
+        restarted = Database(self.database.path)
+        self.assertEqual(
+            (await restarted.payment_settings(self.configuration))['bank_account'], '0012345'
+        )
         self.assertNotIn('pay2s_webhook_token', overview['settings'])
 
     async def test_bank_settings_validate_before_writing(self):
@@ -161,24 +167,26 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                 headers=self.auth,
             )
             self.assertEqual(response.status_code, 422, response.text)
-        self.assertNotIn('bank_account', await self.db.get_settings())
+        self.assertNotIn('bank_account', await self.database.get_settings())
         response = await self.client.patch(
             '/api/admin/settings/bank',
             json={**valid, 'bank_topups_enabled': False},
             headers=self.auth,
         )
         self.assertEqual(response.status_code, 200)
-        self.assertFalse((await self.db.payment_settings(self.cfg))['bank_topups_enabled'])
+        self.assertFalse(
+            (await self.database.payment_settings(self.configuration))['bank_topups_enabled']
+        )
 
     async def test_verify_rejects_admin_after_key_revocation(self):
-        async with self.db.connect() as conn:
-            await conn.execute('DELETE FROM api_keys WHERE user_id=?', (999,))
-            await conn.commit()
+        async with self.database.connect() as connection:
+            await connection.execute('DELETE FROM api_keys WHERE user_id=?', (999,))
+            await connection.commit()
         response = await self.client.post('/api/admin/auth/verify', headers=self.auth)
         self.assertEqual(response.status_code, 401)
 
     async def test_admin_rights_are_rechecked_after_removal(self):
-        app = create_app(replace(self.cfg, admin_ids=frozenset({777})), self.db)
+        app = create_app(replace(self.configuration, admin_ids=frozenset({777})), self.database)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url='http://test'
         ) as client:
@@ -200,7 +208,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
-        pid = response.json()['id']
+        product_id = response.json()['id']
         changes = {
             'price': 20000,
             'active': False,
@@ -208,7 +216,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             'product_type': 'email',
         }
         response = await self.client.patch(
-            f'/api/admin/products/{pid}', headers=self.auth, json=changes
+            f'/api/admin/products/{product_id}', headers=self.auth, json=changes
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['active'], 0)
@@ -221,14 +229,14 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             {'product_type': ' '},
         ):
             response = await self.client.patch(
-                f'/api/admin/products/{pid}', headers=self.auth, json={**changes, **update}
+                f'/api/admin/products/{product_id}', headers=self.auth, json={**changes, **update}
             )
             self.assertGreaterEqual(response.status_code, 400)
-        self.assertEqual((await self.db.product(pid))['price'], 20000)
+        self.assertEqual((await self.database.product(product_id))['price'], 20000)
 
     async def upload(self, content, format='Email|Password', headers=None):
         return await self.client.post(
-            f'/api/admin/products/{self.pid}/inventory',
+            f'/api/admin/products/{self.product_id}/inventory',
             content=content,
             headers={**self.auth, 'X-Product-Format': format, **(headers or {})},
         )
@@ -240,79 +248,86 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {'added': 2, 'skipped': 1})
         self.assertEqual((await self.upload(b'a@example.com|secret')).json()['skipped'], 1)
-        self.assertEqual((await self.db.product(self.pid))['stock'], 2)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 2)
         overview = await self.client.get('/api/admin/overview', headers=self.auth)
         self.assertEqual(overview.json()['stats']['stock'], 2)
         self.assertNotIn('secret', overview.text)
-        self.assertNotIn(self.cfg.bot_token, overview.text)
+        self.assertNotIn(self.configuration.bot_token, overview.text)
         self.assertNotIn(self.keys[999], overview.text)
 
     async def test_bad_import_is_atomic_and_stale_format_is_rejected(self):
         for content in (b'a@example.com|secret\nbad line', b'Email|Password', b'\xff', b''):
             response = await self.upload(content)
             self.assertGreaterEqual(response.status_code, 400)
-            self.assertEqual((await self.db.product(self.pid))['stock'], 0)
-        await self.db.set_product(self.pid, format='Email|Password|ClientId')
+            self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
+        await self.database.set_product(self.product_id, format='Email|Password|ClientId')
         response = await self.upload(b'a@example.com|secret')
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['error']['code'], 'format_changed')
-        self.assertEqual((await self.db.product(self.pid))['stock'], 0)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
 
     async def test_delete_preserves_purchased_orders_and_blocks_sales_and_imports(self):
         await self.upload(b'a@example.com|secret\nb@example.com|pass')
-        topup = await self.db.create_topup(1, 100000)
-        await self.db.process_topup(topup['id'], 999, True)
-        quote = await self.db.create_quote(1, self.pid, 1)
-        order = await self.db.checkout(1, quote['token'])
-        pending = await self.db.create_quote(1, self.pid, 1)
-        balance = (await self.db.user(1))['balance']
-        before = await self.db.order(order['id'], 1)
+        topup = await self.database.create_topup(1, 100000)
+        await self.database.process_topup(topup['id'], 999, True)
+        quote = await self.database.create_quote(1, self.product_id, 1)
+        order = await self.database.checkout(1, quote['token'])
+        pending = await self.database.create_quote(1, self.product_id, 1)
+        balance = (await self.database.user(1))['balance']
+        before = await self.database.order(order['id'], 1)
 
-        response = await self.client.delete(f'/api/admin/products/{self.pid}', headers=self.auth)
+        response = await self.client.delete(
+            f'/api/admin/products/{self.product_id}', headers=self.auth
+        )
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.content, b'')
-        self.assertIsNone(await self.db.product(self.pid))
-        self.assertEqual(await self.db.products(False, limit=-1), [])
-        self.assertEqual(await self.db.products(True, limit=-1), [])
-        after = await self.db.order(order['id'], 1)
+        self.assertIsNone(await self.database.product(self.product_id))
+        self.assertEqual(await self.database.products(False, limit=-1), [])
+        self.assertEqual(await self.database.products(True, limit=-1), [])
+        after = await self.database.order(order['id'], 1)
         self.assertEqual(dict(before[0]), dict(after[0]))
         self.assertEqual([tuple(row) for row in before[1]], [tuple(row) for row in after[1]])
-        self.assertEqual((await self.db.checkout(1, quote['token']))['id'], order['id'])
+        self.assertEqual((await self.database.checkout(1, quote['token']))['id'], order['id'])
         with self.assertRaises(ShopError):
-            await self.db.checkout(1, pending['token'])
+            await self.database.checkout(1, pending['token'])
         with self.assertRaises(ShopError):
-            await self.db.create_quote(1, self.pid, 1)
+            await self.database.create_quote(1, self.product_id, 1)
         with self.assertRaises(ShopError):
-            await self.db.set_product(self.pid, active=True)
+            await self.database.set_product(self.product_id, active=True)
         self.assertGreaterEqual((await self.upload(b'new@example.com|pw')).status_code, 400)
         purchase = await self.client.get(
             '/api/buy',
             params={
                 'api_key': self.keys[1],
-                'product_id': self.pid,
+                'product_id': self.product_id,
                 'quantity': 1,
             },
         )
         self.assertEqual(purchase.status_code, 404)
-        self.assertEqual((await self.db.user(1))['balance'], balance)
+        self.assertEqual((await self.database.user(1))['balance'], balance)
         stats = (await self.client.get('/api/admin/overview', headers=self.auth)).json()['stats']
         self.assertEqual((stats['products'], stats['active_products'], stats['stock']), (0, 0, 0))
         self.assertEqual((stats['orders'], stats['revenue']), (1, 25000))
-        async with self.db.connect() as conn:
+        async with self.database.connect() as connection:
             self.assertEqual(
-                (await (await conn.execute('SELECT COUNT(*) FROM inventory')).fetchone())[0], 2
+                (await (await connection.execute('SELECT COUNT(*) FROM inventory')).fetchone())[0],
+                2,
             )
-            self.assertEqual(await (await conn.execute('PRAGMA foreign_key_check')).fetchall(), [])
+            self.assertEqual(
+                await (await connection.execute('PRAGMA foreign_key_check')).fetchall(), []
+            )
         self.assertEqual(
             (
-                await self.client.delete(f'/api/admin/products/{self.pid}', headers=self.auth)
+                await self.client.delete(
+                    f'/api/admin/products/{self.product_id}', headers=self.auth
+                )
             ).status_code,
             404,
         )
 
     async def test_delete_requires_csrf_header_for_cookie_session(self):
         await self.client.post('/api/admin/auth/verify', headers=self.auth)
-        path = f'/api/admin/products/{self.pid}'
+        path = f'/api/admin/products/{self.product_id}'
         self.assertEqual((await self.client.delete(path)).status_code, 403)
         self.assertEqual(
             (
@@ -326,7 +341,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             ).status_code,
             403,
         )
-        self.assertIsNotNone(await self.db.product(self.pid))
+        self.assertIsNotNone(await self.database.product(self.product_id))
         self.assertEqual(
             (
                 await self.client.delete(
@@ -341,26 +356,26 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_existing_database_gains_deletion_field_without_losing_products(self):
-        async with self.db.connect() as conn:
-            await conn.execute('ALTER TABLE products DROP COLUMN deleted_at')
-            await conn.commit()
-        reopened = Database(self.db.path)
-        await reopened.init()
-        product = await reopened.product(self.pid)
+        async with self.database.connect() as connection:
+            await connection.execute('ALTER TABLE products DROP COLUMN deleted_at')
+            await connection.commit()
+        reopened = Database(self.database.path)
+        await reopened.initialize()
+        product = await reopened.product(self.product_id)
         self.assertEqual(product['name'], 'Mail')
         self.assertIsNone(product['deleted_at'])
-        await reopened.delete_product(self.pid)
-        await reopened.init()
-        self.assertIsNone(await reopened.product(self.pid))
+        await reopened.delete_product(self.product_id)
+        await reopened.initialize()
+        self.assertIsNone(await reopened.product(self.product_id))
 
     async def test_import_file_and_row_limits(self):
         self.assertEqual((await self.upload(b'a' * (2 * 1024 * 1024 + 1))).status_code, 413)
         response = await self.upload(b'a@example.com|secret\n' * 5001)
         self.assertGreaterEqual(response.status_code, 400)
-        self.assertEqual((await self.db.product(self.pid))['stock'], 0)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
 
     async def test_approve_twice_credits_once_and_records_admin(self):
-        topup = await self.db.create_topup(1, 20000)
+        topup = await self.database.create_topup(1, 20000)
         responses = await asyncio.gather(
             *[
                 self.client.post(
@@ -371,37 +386,37 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                 for _ in range(2)
             ]
         )
-        self.assertEqual(sum(r.status_code == 200 for r in responses), 1)
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
+        self.assertEqual(sum(response.status_code == 200 for response in responses), 1)
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
         self.notifier.assert_awaited_once_with(1, 20000, topup['reference'], True)
-        row = (await self.db.topups(user_id=1))[0]
+        row = (await self.database.topups(user_id=1))[0]
         self.assertEqual(row['processed_by'], 999)
         self.assertEqual(row['status'], 'approved')
 
     async def test_reject_notifies_without_crediting_and_notification_failure_is_safe(self):
-        topup = await self.db.create_topup(1, 20000)
+        topup = await self.database.create_topup(1, 20000)
         self.notifier.side_effect = RuntimeError('offline')
         response = await self.client.post(
             f'/api/admin/topups/{topup["id"]}/decision', headers=self.auth, json={'approve': False}
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual((await self.db.user(1))['balance'], 0)
-        self.assertEqual((await self.db.topups(user_id=1))[0]['status'], 'rejected')
+        self.assertEqual((await self.database.user(1))['balance'], 0)
+        self.assertEqual((await self.database.topups(user_id=1))[0]['status'], 'rejected')
         self.notifier.assert_awaited_once_with(1, 20000, topup['reference'], False)
 
     async def test_topup_pagination_and_expiration(self):
-        for uid in range(10, 32):
-            await self.db.ensure_user(uid, '', 'Customer')
-            await self.db.create_topup(uid, 10000)
+        for user_id in range(10, 32):
+            await self.database.ensure_user(user_id, '', 'Customer')
+            await self.database.create_topup(user_id, 10000)
         first = (await self.client.get('/api/admin/topups', headers=self.auth)).json()
         second = (await self.client.get('/api/admin/topups?offset=20', headers=self.auth)).json()
         self.assertEqual(len(first['items']), 20)
         self.assertTrue(first['has_more'])
         self.assertEqual(len(second['items']), 2)
         self.assertFalse(second['has_more'])
-        async with self.db.connect() as conn:
-            await conn.execute('UPDATE topups SET expires_at=1')
-            await conn.commit()
+        async with self.database.connect() as connection:
+            await connection.execute('UPDATE topups SET expires_at=1')
+            await connection.commit()
         self.assertEqual(
             (await self.client.get('/api/admin/topups', headers=self.auth)).json()['items'], []
         )
@@ -467,14 +482,14 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         token = self.client.cookies['bot_manager_session']
         self.assertNotIn(self.keys[999], cookie_header)
         self.assertNotIn(token, response.text)
-        async with self.db.connect() as conn:
-            stored = await (await conn.execute('SELECT * FROM admin_web_sessions')).fetchone()
+        async with self.database.connect() as connection:
+            stored = await (await connection.execute('SELECT * FROM admin_web_sessions')).fetchone()
             self.assertNotEqual(stored['session_hash'], token)
             self.assertNotIn(self.keys[999], str(dict(stored)))
-        restarted_db = Database(self.db.path)
-        await restarted_db.init()
+        restarted_database = Database(self.database.path)
+        await restarted_database.initialize()
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(create_app(self.cfg, restarted_db)),
+            transport=httpx.ASGITransport(create_app(self.configuration, restarted_database)),
             base_url='http://test',
             cookies=self.client.cookies,
         ) as client:
@@ -517,14 +532,14 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cookie_session_expires_and_cannot_bypass_removed_admin(self):
         await self.client.post('/api/admin/auth/verify', headers=self.auth)
-        app = create_app(replace(self.cfg, admin_ids=frozenset({123})), self.db)
+        app = create_app(replace(self.configuration, admin_ids=frozenset({123})), self.database)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url='http://test', cookies=self.client.cookies
         ) as client:
             self.assertEqual((await client.get('/api/admin/auth/session')).status_code, 403)
-        async with self.db.connect() as conn:
-            await conn.execute('UPDATE admin_web_sessions SET expires_at=1')
-            await conn.commit()
+        async with self.database.connect() as connection:
+            await connection.execute('UPDATE admin_web_sessions SET expires_at=1')
+            await connection.commit()
         self.assertEqual((await self.client.get('/api/admin/auth/session')).status_code, 401)
 
     async def test_logout_revokes_the_session_on_the_server(self):
@@ -544,15 +559,20 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cookie_session_is_invalidated_by_api_key_revocation(self):
         await self.client.post('/api/admin/auth/verify', headers=self.auth)
-        async with self.db.connect() as conn:
-            await conn.execute('DELETE FROM api_keys WHERE user_id=999')
-            await conn.commit()
+        async with self.database.connect() as connection:
+            await connection.execute('DELETE FROM api_keys WHERE user_id=999')
+            await connection.commit()
         self.assertEqual((await self.client.get('/api/admin/auth/session')).status_code, 401)
 
     async def test_production_cookie_is_secure(self):
-        cfg = replace(self.cfg, app_env='production', api_base_url='https://shop.example.com')
+        configuration = replace(
+            self.configuration,
+            application_environment='production',
+            api_base_url='https://shop.example.com',
+        )
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(create_app(cfg, self.db)), base_url=cfg.api_base_url
+            transport=httpx.ASGITransport(create_app(configuration, self.database)),
+            base_url=configuration.api_base_url,
         ) as client:
             response = await client.post('/api/admin/auth/verify', headers=self.auth)
             self.assertEqual(response.status_code, 200)

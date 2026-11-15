@@ -6,14 +6,14 @@ import signal
 import subprocess
 import sys
 import time
-from threading import Event
 from pathlib import Path
+from threading import Event
 
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 CHILD_ENV = 'SELLER_BOT_RELOAD_CHILD'
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def reload_enabled(root: Path = ROOT) -> bool:
@@ -65,7 +65,7 @@ def supervise(
     environment[CHILD_ENV] = '1'
 
     def start():
-        log.info('Starting development process: %s', script.name)
+        logger.info('Starting development process: %s', script.name)
         return subprocess.Popen(
             [sys.executable, '-B', str(script)],
             cwd=root,
@@ -83,7 +83,7 @@ def supervise(
                 # Let a group of file writes settle before replacing the process.
                 time.sleep(0.3)
                 snapshot = source_snapshot(root)
-                log.info('Source changed; reloading %s', script.name)
+                logger.info('Source changed; reloading %s', script.name)
                 stop_child(child)
                 child = start()
     except KeyboardInterrupt:

@@ -11,10 +11,10 @@ class Pay2SConfigurationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         with patch.dict(os.environ, self.settings(DB_PATH='data/shop.db'), clear=True):
             with patch('app.config.load_dotenv') as load_dotenv:
-                cfg = load_config()
+                configuration = load_config()
         load_dotenv.assert_called_once_with(root / '.env')
-        self.assertEqual(Path(cfg.db_path), root / 'data' / 'shop.db')
-        self.assertEqual(Path(Config.db_path), root / 'shopmail.db')
+        self.assertEqual(Path(configuration.database_path), root / 'data' / 'shop.db')
+        self.assertEqual(Path(Config.database_path), root / 'shopmail.db')
 
     def settings(self, **changes):
         return {
@@ -32,11 +32,11 @@ class Pay2SConfigurationTests(unittest.TestCase):
 
     def test_complete_configuration_keeps_account_as_string_and_enables_topups(self):
         with patch.dict(os.environ, self.settings(), clear=True), patch('app.config.load_dotenv'):
-            cfg = load_config()
-        self.assertTrue(cfg.topups_enabled)
-        self.assertEqual(cfg.bank_account, '0012345')
-        self.assertEqual(cfg.pay2s_gateway, 'ACB')
-        self.assertFalse(cfg.manual_topups_enabled)
+            configuration = load_config()
+        self.assertTrue(configuration.topups_enabled)
+        self.assertEqual(configuration.bank_account, '0012345')
+        self.assertEqual(configuration.pay2s_gateway, 'ACB')
+        self.assertFalse(configuration.manual_topups_enabled)
 
     def test_missing_token_bank_gateway_or_api_is_rejected(self):
         for changes in (

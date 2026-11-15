@@ -48,10 +48,10 @@ export async function restoreAdminSession(signal: AbortSignal): Promise<void> {
   }
 }
 
-export async function request<T>(
+export async function request<ResponseBody>(
   path: string,
   options: RequestInit = {},
-): Promise<T> {
+): Promise<ResponseBody> {
   const headers = new Headers(options.headers);
   headers.set("X-Bot-Manager-Request", "1");
   if (typeof options.body === "string" && !headers.has("Content-Type"))
@@ -80,25 +80,5 @@ export async function request<T>(
       body?.error?.message ?? "Thao tác chưa thành công. Vui lòng thử lại.",
       response.status,
     );
-  return body as T;
+  return body as ResponseBody;
 }
-
-export const money = (value: number) =>
-  new Intl.NumberFormat("vi-VN", {
-    maximumFractionDigits: 0,
-  }).format(value);
-export const number = (value: number) =>
-  new Intl.NumberFormat("vi-VN").format(value);
-export const titleCase = (value: string) =>
-  value.replace(
-    /\p{L}[\p{L}\p{M}\p{N}]*/gu,
-    (word) => word.charAt(0).toLocaleUpperCase("vi-VN") + word.slice(1),
-  );
-export const time = (value: number) =>
-  new Date(value * 1000).toLocaleString("vi-VN", {
-    timeZone: "Asia/Bangkok",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
-export const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Đã xảy ra lỗi. Vui lòng thử lại.";

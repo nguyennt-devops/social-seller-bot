@@ -15,8 +15,8 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name) / 'ui-demo'
         self.summary = await seed_demo(self.directory)
-        self.db = Database(str(self.directory / 'shop.db'))
-        await self.db.init()
+        self.database = Database(str(self.directory / 'shop.db'))
+        await self.database.initialize()
 
     async def asyncTearDown(self):
         self.temp.cleanup()
@@ -27,32 +27,34 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.summary['stock'], sum(row[2] for row in CATALOG))
         self.assertEqual(self.summary['pending_topups'], 32)
         self.assertEqual(self.summary['payment_issues'], 36)
-        async with self.db.connect() as conn:
-            self.assertEqual(await (await conn.execute('PRAGMA foreign_key_check')).fetchall(), [])
+        async with self.database.connect() as connection:
             self.assertEqual(
-                (await (await conn.execute('PRAGMA integrity_check')).fetchone())[0], 'ok'
+                await (await connection.execute('PRAGMA foreign_key_check')).fetchall(), []
+            )
+            self.assertEqual(
+                (await (await connection.execute('PRAGMA integrity_check')).fetchone())[0], 'ok'
             )
             broken = await (
-                await conn.execute("""SELECT o.id FROM orders o JOIN quotes q ON q.token=o.quote_token
+                await connection.execute("""SELECT o.id FROM orders o JOIN quotes q ON q.token=o.quote_token
                 LEFT JOIN inventory i ON i.order_id=o.id GROUP BY o.id
                 HAVING COUNT(i.id)<>o.quantity OR o.amount<>o.quantity*q.unit_price
                 OR o.user_id<>q.user_id OR o.product_id<>q.product_id""")
             ).fetchall()
             self.assertEqual(broken, [])
             broken_wallets = await (
-                await conn.execute("""SELECT u.user_id FROM users u WHERE
+                await connection.execute("""SELECT u.user_id FROM users u WHERE
                 u.balance<>u.total_topup-u.total_spent OR
                 u.total_topup<>COALESCE((SELECT SUM(amount) FROM topups t WHERE t.user_id=u.user_id AND t.status='approved'),0) OR
                 u.total_spent<>COALESCE((SELECT SUM(amount) FROM orders o WHERE o.user_id=u.user_id),0)""")
             ).fetchall()
             self.assertEqual(broken_wallets, [])
             reasons = await (
-                await conn.execute(
+                await connection.execute(
                     "SELECT DISTINCT reason FROM pay2s_transactions WHERE status='review'"
                 )
             ).fetchall()
             self.assertEqual(
-                {r[0] for r in reasons},
+                {reason[0] for reason in reasons},
                 {
                     'amount_mismatch',
                     'ambiguous_reference',
@@ -63,7 +65,7 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_real_admin_api_and_generated_import_files_work(self):
-        app = create_app(demo_config(self.directory), self.db)
+        app = create_app(demo_config(self.directory), self.database)
         key = (self.directory / 'access-key.txt').read_text().strip()
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url='http://test'
@@ -85,7 +87,7 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(first['has_more'])
                 self.assertEqual(len(second['items']), expected)
                 self.assertFalse(second['has_more'])
-            product = await self.db.product(1)
+            product = await self.database.product(1)
             content = (self.directory / 'imports/product-1-valid.txt').read_bytes()
             self.assertEqual(len(parse_inventory(content, product['format'])), 12)
             response = await client.post(
@@ -94,8 +96,8 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
                 headers={'X-Product-Format': product['format'], 'X-Bot-Manager-Request': '1'},
             )
             self.assertEqual(response.json(), {'added': 12, 'skipped': 0})
-            row = (await self.db.topups(pending_only=True, limit=1))[0]
-            before = (await self.db.user(row['user_id']))['balance']
+            row = (await self.database.topups(pending_only=True, limit=1))[0]
+            before = (await self.database.user(row['user_id']))['balance']
             response = await client.post(
                 f'/api/admin/topups/{row["id"]}/decision',
                 json={'approve': True},
@@ -103,7 +105,7 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
-                (await self.db.user(row['user_id']))['balance'], before + row['amount']
+                (await self.database.user(row['user_id']))['balance'], before + row['amount']
             )
 
     async def test_seed_is_repeatable_without_duplicates_or_changing_key(self):
@@ -119,11 +121,11 @@ class DemoDataTests(unittest.IsolatedAsyncioTestCase):
 
         directory = Path(self.temp.name) / 'real-store'
         directory.mkdir()
-        conn = sqlite3.connect(directory / 'shop.db')
-        conn.execute('CREATE TABLE sentinel(value TEXT)')
-        conn.execute("INSERT INTO sentinel VALUES('do not alter')")
-        conn.commit()
-        conn.close()
+        connection = sqlite3.connect(directory / 'shop.db')
+        connection.execute('CREATE TABLE sentinel(value TEXT)')
+        connection.execute("INSERT INTO sentinel VALUES('do not alter')")
+        connection.commit()
+        connection.close()
         original = (directory / 'shop.db').read_bytes()
         with self.assertRaises(ValueError):
             await seed_demo(directory)

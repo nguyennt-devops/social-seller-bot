@@ -53,15 +53,15 @@ LEDGER = """WITH ledger AS (
 
 
 async def transactions(database: Database, status='all', query='', offset=0, limit=20):
-    async with database.connect() as conn:
-        await database._expire_topups(conn, int(time.time()))
-        await conn.commit()
+    async with database.connect() as connection:
+        await database.expire_topups(connection, int(time.time()))
+        await connection.commit()
         # Keep totals and the current page consistent while a webhook is writing.
-        await conn.execute('BEGIN')
-        await conn.create_function('SEARCH_TEXT', 1, search_text, deterministic=True)
+        await connection.execute('BEGIN')
+        await connection.create_function('SEARCH_TEXT', 1, search_text, deterministic=True)
         summary = dict(
             await (
-                await conn.execute(
+                await connection.execute(
                     LEDGER
                     + """SELECT COUNT(*) AS total,
             COALESCE(SUM(status='success'),0) AS success,
@@ -78,19 +78,19 @@ async def transactions(database: Database, status='all', query='', offset=0, lim
             instr(SEARCH_TEXT(COALESCE(l.reference,'') || ' ' || COALESCE(l.full_name,'') ||
                 ' ' || COALESCE(l.username,'') || ' ' || COALESCE(l.user_id,'') || ' ' ||
                 COALESCE(p.external_id,'') || ' ' || COALESCE(p.transaction_number,'')), ?) > 0) """
-        params = (status, status, search_text(query.strip()), search_text(query.strip()))
+        parameters = (status, status, search_text(query.strip()), search_text(query.strip()))
         total = (
             await (
-                await conn.execute(
+                await connection.execute(
                     LEDGER
                     + 'SELECT COUNT(*) FROM ledger l LEFT JOIN pay2s_transactions p ON p.id=l.issue_id'
                     + where,
-                    params,
+                    parameters,
                 )
             ).fetchone()
         )[0]
         rows = await (
-            await conn.execute(
+            await connection.execute(
                 LEDGER
                 + """SELECT l.*, p.external_id, p.content,
             p.gateway, p.account_number, p.transaction_number, p.reference AS original_reference,
@@ -101,7 +101,7 @@ async def transactions(database: Database, status='all', query='', offset=0, lim
             LEFT JOIN topups rt ON rt.id=r.topup_id"""
                 + where
                 + 'ORDER BY l.created_at DESC, l.kind, l.id DESC LIMIT ? OFFSET ?',
-                (*params, limit, offset),
+                (*parameters, limit, offset),
             )
         ).fetchall()
         items = []

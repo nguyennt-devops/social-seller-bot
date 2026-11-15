@@ -6,9 +6,10 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
-import { Empty, Modal, Pager } from "./components";
+import { Empty, Pager } from "./components/common";
+import { Modal } from "./components/Modal";
 import IssueForm from "./IssueForm";
-import { money, number, time } from "./api";
+import { formatMoney, formatNumber, formatTimestamp } from "./formatting";
 import type {
   PaymentTarget,
   Transaction,
@@ -17,7 +18,7 @@ import type {
 } from "./types";
 import "./transactions.css";
 
-export const transactionLabels = {
+const transactionLabels = {
   all: "Tất cả",
   success: "Thành công",
   review: "Cần đối soát",
@@ -47,11 +48,7 @@ const reasons: Record<string, string> = {
   pending: "Đang chờ khách thanh toán",
 };
 
-export function TransactionBadge({
-  status,
-}: {
-  status: Transaction["status"];
-}) {
+function TransactionBadge({ status }: { status: Transaction["status"] }) {
   return (
     <span className={`transaction-badge ${status}`}>
       <i />
@@ -86,28 +83,28 @@ export default function Transactions({
   const metrics = [
     {
       label: "Tổng tiền đã nạp",
-      value: money(data.summary.credited_amount),
+      value: formatMoney(data.summary.credited_amount),
       note: "Đã cộng vào ví khách hàng",
       icon: ArrowDownLeft,
       tone: "success",
     },
     {
       label: "Thành công",
-      value: number(data.summary.success),
+      value: formatNumber(data.summary.success),
       note: "Giao dịch đã hoàn tất",
       icon: CheckCheck,
       tone: "success",
     },
     {
       label: "Cần đối soát",
-      value: number(data.summary.review),
+      value: formatNumber(data.summary.review),
       note: "Giao dịch cần kiểm tra",
       icon: ShieldAlert,
       tone: "review",
     },
     {
       label: "Hết hạn",
-      value: number(data.summary.expired),
+      value: formatNumber(data.summary.expired),
       note: "Yêu cầu chưa nhận thanh toán",
       icon: Clock3,
       tone: "expired",
@@ -134,7 +131,7 @@ export default function Transactions({
             <p>Theo dõi thanh toán và kết quả ghi nhận vào ví khách hàng.</p>
           </div>
           <span className="small-chip">
-            {number(data.summary.total)} giao dịch
+            {formatNumber(data.summary.total)} giao dịch
           </span>
         </div>
         <div className="transaction-filters">
@@ -153,7 +150,7 @@ export default function Transactions({
                 >
                   {transactionLabels[key]}
                   <span>
-                    {number(
+                    {formatNumber(
                       key === "all" ? data.summary.total : data.summary[key],
                     )}
                   </span>
@@ -182,7 +179,7 @@ export default function Transactions({
               )}
             </div>
             <span className="transaction-result-count">
-              {number(data.total)} kết quả
+              {formatNumber(data.total)} kết quả
             </span>
           </div>
         </div>
@@ -228,7 +225,7 @@ export default function Transactions({
                       <strong
                         className={`transaction-amount ${item.status === "success" ? "success" : ""}`}
                       >
-                        {money(item.amount)}
+                        {formatMoney(item.amount)}
                       </strong>
                       <small className="transaction-secondary">
                         {sourceLabels[item.source]}
@@ -322,12 +319,12 @@ export function TransactionDetails({
     ["Khách hàng", item.full_name || "Chưa xác định"],
     ["Telegram ID", item.user_id ?? "—"],
     ["Kênh ghi nhận", sourceLabels[item.source]],
-    ["Thời gian tạo", time(item.created_at)],
+    ["Thời gian tạo", formatTimestamp(item.created_at)],
     ...(item.completed_at
-      ? [["Thời gian hoàn tất", time(item.completed_at)]]
+      ? [["Thời gian hoàn tất", formatTimestamp(item.completed_at)]]
       : []),
     ...(item.expires_at
-      ? [["Thời hạn thanh toán", time(item.expires_at)]]
+      ? [["Thời hạn thanh toán", formatTimestamp(item.expires_at)]]
       : []),
     ...(item.payment
       ? [
@@ -344,7 +341,7 @@ export function TransactionDetails({
     <Modal title="Chi tiết giao dịch" kicker="Giao dịch" close={close}>
       <div className="transaction-detail-heading">
         <TransactionBadge status={item.status} />
-        <strong>{money(item.amount)}</strong>
+        <strong>{formatMoney(item.amount)}</strong>
       </div>
       <div className="settings-list">
         {details.map(([label, value]) => (
@@ -382,7 +379,10 @@ export function TransactionDialog({
   complete,
 }: {
   transaction: Transaction;
-  api: <T>(path: string, options?: RequestInit) => Promise<T>;
+  api: <ResponseBody>(
+    path: string,
+    options?: RequestInit,
+  ) => Promise<ResponseBody>;
   close: () => void;
   complete: (text: string) => void;
 }) {

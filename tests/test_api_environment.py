@@ -12,13 +12,15 @@ class ApiEnvironmentTests(unittest.TestCase):
             return load_config()
 
     def test_development_keeps_custom_host_port_and_local_base_url(self):
-        cfg = self.config(API_HOST='127.0.0.2', API_PORT='8123', SERVER_PORT='25010')
-        self.assertFalse(cfg.is_production)
-        self.assertEqual((cfg.api_bind_host, cfg.api_bind_port), ('127.0.0.2', 8123))
-        self.assertEqual(cfg.api_base_url, 'http://127.0.0.1:8000')
+        configuration = self.config(API_HOST='127.0.0.2', API_PORT='8123', SERVER_PORT='25010')
+        self.assertFalse(configuration.is_production)
+        self.assertEqual(
+            (configuration.api_bind_host, configuration.api_bind_port), ('127.0.0.2', 8123)
+        )
+        self.assertEqual(configuration.api_base_url, 'http://127.0.0.1:8000')
 
     def test_production_uses_platform_port_and_ignores_development_settings(self):
-        cfg = self.config(
+        configuration = self.config(
             APP_ENV='production',
             API_BASE_URL='https://api.example.com/',
             SERVER_PORT='25010',
@@ -26,8 +28,10 @@ class ApiEnvironmentTests(unittest.TestCase):
             API_HOST='invalid host',
             API_PORT='invalid port',
         )
-        self.assertEqual((cfg.api_bind_host, cfg.api_bind_port), ('0.0.0.0', 25010))
-        self.assertEqual(cfg.api_base_url, 'https://api.example.com')
+        self.assertEqual(
+            (configuration.api_bind_host, configuration.api_bind_port), ('0.0.0.0', 25010)
+        )
+        self.assertEqual(configuration.api_base_url, 'https://api.example.com')
 
     def test_production_port_fallbacks(self):
         for settings, expected in (
@@ -36,10 +40,10 @@ class ApiEnvironmentTests(unittest.TestCase):
             ({}, 8000),
         ):
             with self.subTest(settings=settings):
-                cfg = self.config(
+                configuration = self.config(
                     APP_ENV='production', API_BASE_URL='https://api.example.com', **settings
                 )
-                self.assertEqual(cfg.api_bind_port, expected)
+                self.assertEqual(configuration.api_bind_port, expected)
 
     def test_production_requires_public_https_base_url(self):
         for url in (

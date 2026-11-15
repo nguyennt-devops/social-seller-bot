@@ -18,7 +18,7 @@ class PikamcLauncherTests(unittest.TestCase):
         return Config(
             bot_token='123456:TEST',
             admin_ids=frozenset({999}),
-            app_env='production',
+            application_environment='production',
             api_base_url='https://api.example.com',
             platform_port=25010,
         )

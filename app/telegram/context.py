@@ -9,13 +9,13 @@ from app.storage.database import Database
 
 @dataclass
 class BotContext:
-    cfg: Config
-    db: Database
+    configuration: Config
+    database: Database
     orders: OrderLimiter = field(init=False)
 
     def __post_init__(self):
-        self.db.max_order_bytes = self.cfg.order_max_export_mb * 1024 * 1024
-        self.orders = OrderLimiter(self.db, self.cfg)
+        self.database.max_order_bytes = self.configuration.order_max_export_mb * 1024 * 1024
+        self.orders = OrderLimiter(self.database, self.configuration)
 
 
 class HandlerGroup:
@@ -25,9 +25,9 @@ class HandlerGroup:
         self.context = context
 
     @property
-    def cfg(self) -> Config:
-        return self.context.cfg
+    def configuration(self) -> Config:
+        return self.context.configuration
 
     @property
-    def db(self) -> Database:
-        return self.context.db
+    def database(self) -> Database:
+        return self.context.database

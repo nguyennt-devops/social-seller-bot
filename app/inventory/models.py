@@ -25,7 +25,7 @@ class InventoryAccount:
             if (
                 not isinstance(value, str)
                 or len(value) > 4000
-                or any(c in value for c in ('\x00', '\n', '\r'))
+                or any(column in value for column in ('\x00', '\n', '\r'))
             ):
                 raise InventoryError(
                     'Mỗi trường tối đa 4.000 ký tự, không chứa ký tự xuống dòng hoặc NUL.'

@@ -15,12 +15,12 @@ def parse_inventory(
         raise ShopError('File TXT tối đa 2 MB.')
     try:
         text = content.decode('utf-8-sig')
-    except UnicodeDecodeError as exc:
-        raise ShopError('File TXT phải được lưu bằng UTF-8.') from exc
+    except UnicodeDecodeError as error:
+        raise ShopError('File TXT phải được lưu bằng UTF-8.') from error
     try:
         selected = format_fields(product_format)
-    except ProductFormatError as exc:
-        raise ShopError(str(exc)) from exc
+    except ProductFormatError as error:
+        raise ShopError(str(error)) from error
     if not {'username', 'email'}.intersection(selected):
         raise ShopError('Format nhập kho cần có Username hoặc Email để nhận diện tài khoản.')
 
@@ -48,8 +48,8 @@ def parse_inventory(
         recovery_password = fields.pop('recovery_password', '') or None
         try:
             result.append(InventoryAccount(**fields, recovery_password=recovery_password))
-        except InventoryError as exc:
-            raise ShopError(f'Dòng {number}: {exc}') from exc
+        except InventoryError as error:
+            raise ShopError(f'Dòng {number}: {error}') from error
         if len(result) > MAX_IMPORT_ACCOUNTS:
             raise ShopError('Mỗi lần nhập tối đa 5.000 tài khoản.')
     if not result:

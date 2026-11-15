@@ -6,9 +6,9 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
-from app.i18n import tr, using_language
+from app.i18n import translate, using_language
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 USER_COMMANDS = (
     ('start', 'Mở Menu Chính'),
@@ -31,7 +31,8 @@ def command_menu(is_admin: bool = False, language: str = 'vi') -> list[BotComman
     commands = ADMIN_COMMANDS if is_admin else USER_COMMANDS + (LANGUAGE_COMMAND,)
     with using_language(language):
         return [
-            BotCommand(command=name, description=tr(description)) for name, description in commands
+            BotCommand(command=name, description=translate(description))
+            for name, description in commands
         ]
 
 
@@ -44,7 +45,7 @@ async def setup_commands(bot: Bot, admin_ids: frozenset[int] = frozenset()):
             await sync_chat_commands(bot, admin_id, True)
         except TelegramAPIError:
             # The admin may not have opened a private chat with the bot yet.
-            log.warning('Could not update admin command menu; will retry in private chat')
+            logger.warning('Could not update admin command menu; will retry in private chat')
 
 
 async def sync_chat_commands(bot: Bot, chat_id: int, is_admin: bool, language: str = 'vi'):

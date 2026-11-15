@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { money } from "./api";
+import { formatMoney } from "./formatting";
 import RevenuePeriodSelect from "./RevenuePeriodSelect";
 import type { Overview, RevenuePeriod, RevenueSeries } from "./types";
 
@@ -23,8 +23,8 @@ function dailyFallback(daily: Overview["daily"]): RevenueSeries {
   );
   return {
     period: "7days",
-    points: Array.from({ length: 7 }, (_, i) => {
-      const date = new Date(today.getTime() - (6 - i) * 86400000);
+    points: Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today.getTime() - (6 - index) * 86400000);
       const key = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Bangkok",
         year: "numeric",
@@ -101,7 +101,9 @@ export default function RevenueChart({
         className="chart-area chart-with-axis"
         aria-busy={period !== series.period}
       >
-        <div className="chart-total">{money(current?.revenue ?? total)}</div>
+        <div className="chart-total">
+          {formatMoney(current?.revenue ?? total)}
+        </div>
         <div className="chart-body">
           <div className="chart-axis" aria-hidden="true">
             {ticks.map((tick, index) => (
@@ -122,8 +124,8 @@ export default function RevenueChart({
                   onMouseLeave={() => setSelected(undefined)}
                   onFocus={() => setSelected(point.key)}
                   onBlur={() => setSelected(undefined)}
-                  aria-label={`${point.label}: ${money(point.revenue)}`}
-                  title={`${point.key}: ${money(point.revenue)}`}
+                  aria-label={`${point.label}: ${formatMoney(point.revenue)}`}
+                  title={`${point.key}: ${formatMoney(point.revenue)}`}
                 >
                   <span className="bar-space">
                     <span

@@ -98,12 +98,12 @@ class FormatTests(unittest.TestCase):
 class FormatDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Database(str(Path(self.temp.name) / 'shop.db'))
-        await self.db.init()
-        await self.db.ensure_user(1, None, 'Customer')
-        topup = await self.db.create_topup(1, 20000)
-        await self.db.process_topup(topup['id'], 999, True)
-        self.pid = await self.db.add_product(
+        self.database = Database(str(Path(self.temp.name) / 'shop.db'))
+        await self.database.initialize()
+        await self.database.ensure_user(1, None, 'Customer')
+        topup = await self.database.create_topup(1, 20000)
+        await self.database.process_topup(topup['id'], 999, True)
+        self.product_id = await self.database.add_product(
             'Hotmail', 'Format: ' + HOTMAIL_FORMAT, 150, format=HOTMAIL_FORMAT
         )
 
@@ -111,17 +111,17 @@ class FormatDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     async def test_order_keeps_original_format_after_product_changes_and_restart(self):
-        await self.db.add_inventory(
-            self.pid, [InventoryAccount(email='test@example.com', password='pw')]
+        await self.database.add_inventory(
+            self.product_id, [InventoryAccount(email='test@example.com', password='pw')]
         )
-        quote = await self.db.create_quote(1, self.pid, 1)
-        bought = await self.db.checkout(1, quote['token'])
-        await self.db.set_product(self.pid, format='Email|Password')
-        reopened = Database(self.db.path)
-        await reopened.init()
+        quote = await self.database.create_quote(1, self.product_id, 1)
+        bought = await self.database.checkout(1, quote['token'])
+        await self.database.set_product(self.product_id, format='Email|Password')
+        reopened = Database(self.database.path)
+        await reopened.initialize()
         order, accounts = await reopened.order(bought['order_id'], 1)
         self.assertEqual(order['format'], HOTMAIL_FORMAT)
-        self.assertEqual((await reopened.product(self.pid))['format'], 'Email|Password')
+        self.assertEqual((await reopened.product(self.product_id))['format'], 'Email|Password')
         self.assertEqual(
             render_accounts(order['format'], [dict(item) for item in accounts]),
             b'test@example.com|pw||||\n',
@@ -129,14 +129,14 @@ class FormatDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await reopened.checkout(1, quote['token']))['format'], HOTMAIL_FORMAT)
 
     async def test_null_recovery_password_survives_import_purchase_and_restart(self):
-        await self.db.add_inventory(
-            self.pid,
+        await self.database.add_inventory(
+            self.product_id,
             [InventoryAccount(email='test@example.com', password='pw', recovery_password=None)],
         )
-        quote = await self.db.create_quote(1, self.pid, 1)
-        order = await self.db.checkout(1, quote['token'])
-        reopened = Database(self.db.path)
-        await reopened.init()
+        quote = await self.database.create_quote(1, self.product_id, 1)
+        order = await self.database.checkout(1, quote['token'])
+        reopened = Database(self.database.path)
+        await reopened.initialize()
         saved, accounts = await reopened.order(order['order_id'], 1)
         self.assertIsNone(accounts[0]['recovery_password'])
         self.assertEqual(
@@ -146,42 +146,44 @@ class FormatDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bad_inventory_is_not_charged_and_bad_format_is_not_saved(self):
         with self.assertRaises(ShopError):
-            await self.db.set_product(self.pid, format='Email|InvalidField')
-        self.assertEqual((await self.db.product(self.pid))['format'], HOTMAIL_FORMAT)
+            await self.database.set_product(self.product_id, format='Email|InvalidField')
+        self.assertEqual((await self.database.product(self.product_id))['format'], HOTMAIL_FORMAT)
         with self.assertRaises(ShopError):
-            await self.db.add_inventory(
-                self.pid, [InventoryAccount(email='test@example.com', password='bad|pw')]
+            await self.database.add_inventory(
+                self.product_id, [InventoryAccount(email='test@example.com', password='bad|pw')]
             )
-        self.assertEqual((await self.db.product(self.pid))['stock'], 0)
-        await self.db.add_inventory(
-            self.pid, [InventoryAccount(email='test@example.com', password='pw')]
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
+        await self.database.add_inventory(
+            self.product_id, [InventoryAccount(email='test@example.com', password='pw')]
         )
-        async with self.db.connect() as conn:
-            await conn.execute(
-                "UPDATE inventory SET password='bad|pw' WHERE product_id=?", (self.pid,)
+        async with self.database.connect() as connection:
+            await connection.execute(
+                "UPDATE inventory SET password='bad|pw' WHERE product_id=?", (self.product_id,)
             )
-            await conn.commit()
-        quote = await self.db.create_quote(1, self.pid, 1)
+            await connection.commit()
+        quote = await self.database.create_quote(1, self.product_id, 1)
         with self.assertRaises(ShopError) as ctx:
-            await self.db.checkout(1, quote['token'])
+            await self.database.checkout(1, quote['token'])
         self.assertEqual(ctx.exception.code, 'invalid_inventory')
-        self.assertEqual((await self.db.user(1))['balance'], 20000)
-        self.assertEqual((await self.db.product(self.pid))['stock'], 1)
-        self.assertEqual(await self.db.history(1), [])
+        self.assertEqual((await self.database.user(1))['balance'], 20000)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 1)
+        self.assertEqual(await self.database.history(1), [])
 
     async def test_old_product_and_order_schema_get_default_format(self):
-        await self.db.add_inventory(
-            self.pid, [InventoryAccount(email='old@example.com', password='pw')]
+        await self.database.add_inventory(
+            self.product_id, [InventoryAccount(email='old@example.com', password='pw')]
         )
-        q = await self.db.create_quote(1, self.pid, 1)
-        original = await self.db.checkout(1, q['token'])
-        async with self.db.connect() as conn:
-            await conn.execute('ALTER TABLE products DROP COLUMN format')
-            await conn.execute('ALTER TABLE orders DROP COLUMN format')
-            await conn.commit()
-        reopened = Database(self.db.path)
-        await reopened.init()
-        self.assertEqual((await reopened.product(self.pid))['format'], DEFAULT_PRODUCT_FORMAT)
+        quote = await self.database.create_quote(1, self.product_id, 1)
+        original = await self.database.checkout(1, quote['token'])
+        async with self.database.connect() as connection:
+            await connection.execute('ALTER TABLE products DROP COLUMN format')
+            await connection.execute('ALTER TABLE orders DROP COLUMN format')
+            await connection.commit()
+        reopened = Database(self.database.path)
+        await reopened.initialize()
+        self.assertEqual(
+            (await reopened.product(self.product_id))['format'], DEFAULT_PRODUCT_FORMAT
+        )
         order, accounts = await reopened.order(original['order_id'], 1)
         self.assertEqual(order['format'], DEFAULT_PRODUCT_FORMAT)
         self.assertEqual(len(accounts), 1)

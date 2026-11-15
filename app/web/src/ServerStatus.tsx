@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { titleCase } from "./api";
+import { formatTitleCase } from "./formatting";
 import "./server-status.css";
 
 type Status = "checking" | "online" | "offline";
@@ -80,7 +80,7 @@ export default function ServerStatus() {
       className={`connection server-status ${status}`}
       role="status"
       aria-label={labels[status]}
-      title={titleCase(labels[status])}
+      title={formatTitleCase(labels[status])}
     >
       <i aria-hidden="true" />
       <span className="server-status-text">{shortLabels[status]}</span>

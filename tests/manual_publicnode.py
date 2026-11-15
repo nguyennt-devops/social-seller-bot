@@ -51,8 +51,8 @@ class RpcClient:
                 if response.status != 200:
                     raise ProbeError(f'{method}: HTTP {response.status}')
                 payload = await response.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-            raise ProbeError(f'{method}: {type(exc).__name__}') from None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+            raise ProbeError(f'{method}: {type(error).__name__}') from None
         finally:
             self.latencies.append(round((time.monotonic() - started) * 1000, 1))
         if not isinstance(payload, dict) or payload.get('id') != request_id:
@@ -70,21 +70,21 @@ def quantity(value: object) -> int:
     return int(value, 16)
 
 
-def event_id(log: dict) -> tuple[str, int]:
-    return log['transactionHash'].lower(), quantity(log['logIndex'])
+def event_id(logger: dict) -> tuple[str, int]:
+    return logger['transactionHash'].lower(), quantity(logger['logIndex'])
 
 
 def validate_logs(logs: object, first: int, last: int) -> list[dict]:
     if not isinstance(logs, list):
         raise ProbeError('eth_getLogs did not return a list')
     identities = set()
-    for log in logs:
-        if not isinstance(log, dict):
+    for logger in logs:
+        if not isinstance(logger, dict):
             raise ProbeError('Invalid log entry')
-        topics = log.get('topics')
+        topics = logger.get('topics')
         if (
-            str(log.get('address', '')).lower() != USDT_CONTRACT
-            or log.get('removed')
+            str(logger.get('address', '')).lower() != USDT_CONTRACT
+            or logger.get('removed')
             or not isinstance(topics, list)
             or len(topics) != 3
             or str(topics[0]).lower() != TRANSFER_TOPIC
@@ -93,12 +93,12 @@ def validate_logs(logs: object, first: int, last: int) -> list[dict]:
         ):
             raise ProbeError('Wrong contract, topic, address padding, or removed log')
         for field in ('transactionHash', 'blockHash', 'data'):
-            value = log.get(field)
+            value = logger.get(field)
             if not isinstance(value, str) or not WORD_RE.fullmatch(value):
                 raise ProbeError(f'Invalid {field} in Transfer log')
-        if not first <= quantity(log.get('blockNumber')) <= last:
+        if not first <= quantity(logger.get('blockNumber')) <= last:
             raise ProbeError('Log falls outside the requested confirmed block range')
-        identity = event_id(log)
+        identity = event_id(logger)
         if identity in identities:
             raise ProbeError('Duplicate transactionHash + logIndex in response')
         identities.add(identity)
@@ -123,8 +123,8 @@ async def scan_round(client: RpcClient, blocks: int, wallet: str | None) -> dict
 
     # Compare identical queries at fixed heights, avoiding a moving chain head.
     repeated = validate_logs(await client.call('eth_getLogs', [query]), first, last)
-    original = {event_id(log): log for log in logs}
-    if {event_id(log): log for log in repeated} != original:
+    original = {event_id(logger): logger for logger in logs}
+    if {event_id(logger): logger for logger in repeated} != original:
         raise ProbeError('Repeated query returned different logs for the same blocks')
 
     # Require a positive recipient-filter test even if the user's wallet was idle.
@@ -137,13 +137,15 @@ async def scan_round(client: RpcClient, blocks: int, wallet: str | None) -> dict
             first,
             last,
         )
-        expected = {event_id(log): log for log in logs if log['topics'][2].lower() == topic}
-        if {event_id(log): log for log in filtered} != expected:
+        expected = {
+            event_id(logger): logger for logger in logs if logger['topics'][2].lower() == topic
+        }
+        if {event_id(logger): logger for logger in filtered} != expected:
             raise ProbeError('Recipient filter returned missing, changed, or unrelated events')
         counts[address] = len(filtered)
 
     timestamps = []
-    for block_number in sorted({quantity(log['blockNumber']) for log in logs}):
+    for block_number in sorted({quantity(logger['blockNumber']) for logger in logs}):
         block = await client.call('eth_getBlockByNumber', [hex(block_number), False])
         if not isinstance(block, dict) or quantity(block.get('number')) != block_number:
             raise ProbeError('Could not read the event block header')
@@ -151,9 +153,9 @@ async def scan_round(client: RpcClient, blocks: int, wallet: str | None) -> dict
         if not 0 < timestamp <= int(time.time()) + 30:
             raise ProbeError('Invalid block timestamp; check the endpoint and local clock')
         if any(
-            log['blockHash'].lower() != str(block.get('hash', '')).lower()
-            for log in logs
-            if quantity(log['blockNumber']) == block_number
+            logger['blockHash'].lower() != str(block.get('hash', '')).lower()
+            for logger in logs
+            if quantity(logger['blockNumber']) == block_number
         ):
             raise ProbeError('Block hash changed during scan; retry before trusting results')
         timestamps.append(timestamp)
@@ -206,9 +208,9 @@ async def run(args: argparse.Namespace) -> dict:
                 if index + 1 < args.rounds:
                     await asyncio.sleep(args.interval)
             report['status'] = 'passed'
-        except (ProbeError, KeyError, TypeError) as exc:
-            report['error'] = str(exc)
-            print(f'[FAIL] {exc}')
+        except (ProbeError, KeyError, TypeError) as error:
+            report['error'] = str(error)
+            print(f'[FAIL] {error}')
         report['requests'] = len(client.latencies)
         report['average_latency_ms'] = round(sum(client.latencies) / len(client.latencies), 1)
         report['max_latency_ms'] = max(client.latencies)

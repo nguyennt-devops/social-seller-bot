@@ -12,21 +12,28 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.admin_schemas import (
+    BankSettingsUpdate,
+    IssueResolution,
+    NewProduct,
+    PaymentSettingsUpdate,
+    ProductChanges,
+    TopupDecision,
+)
 from app.api_keys import hash_api_key, valid_api_key
 from app.config import Config
 from app.errors import ShopError
-from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.txt import MAX_TXT_BYTES, parse_inventory
 from app.payments.usdt_bep20 import valid_bep20_address
 from app.storage.database import Database
-from app.storage.reconciliation import OPEN_ISSUE, preview_target, resolve_issue
-from app.storage.revenue import RevenuePeriod, revenue_series
+from app.storage.overview import load_overview
+from app.storage.reconciliation import preview_target, resolve_issue
+from app.storage.revenue import RevenuePeriod
 from app.storage.transactions import transactions
 
 DecisionNotifier = Callable[[int, int, str, bool], Awaitable[None]]
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 ASSETS = Path(__file__).resolve().parents[1] / 'web' / 'dist'
 SESSION_PATH = '/api/admin'
 SESSION_TTL = 30 * 24 * 60 * 60
@@ -46,58 +53,13 @@ def check_cookie_write(request: Request):
         raise ShopError('Yêu cầu quản trị không hợp lệ.', 'invalid_csrf', 403)
 
 
-class NewProduct(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    name: str = Field(min_length=1, max_length=80)
-    description: str = Field(default='', max_length=1000)
-    price: int = Field(ge=1, le=10_000_000, strict=True)
-    format: str = DEFAULT_PRODUCT_FORMAT
-    product_type: str = Field(default='default', min_length=1, max_length=80)
-
-
-class ProductChanges(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    price: int = Field(ge=1, le=10_000_000, strict=True)
-    active: bool
-    format: str
-    product_type: str = Field(min_length=1, max_length=80)
-
-
-class TopupDecision(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    approve: bool = Field(strict=True)
-
-
-class IssueResolution(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    action: Literal['credit', 'dismiss']
-    reference: str = Field(default='', max_length=64)
-    note: str = Field(min_length=3, max_length=500)
-
-
-class PaymentSettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    usdt_vnd_rate: int = Field(ge=1000, le=1_000_000, strict=True)
-    usdt_bep20_wallet: str = Field(default='', max_length=64)
-    usdt_bep20_enabled: bool = Field(strict=True)
-
-
-class BankSettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    bank_name: str = Field(max_length=100)
-    bank_account: str = Field(max_length=40, pattern=r'^[A-Za-z0-9]*$')
-    bank_owner: str = Field(max_length=100)
-    pay2s_gateway: str = Field(max_length=30, pattern=r'^[A-Za-z0-9]*$')
-    bank_topups_enabled: bool = Field(strict=True)
-
-
 def create_admin_router(
-    cfg: Config, database: Database, notify_decision: DecisionNotifier | None = None
+    configuration: Config, database: Database, notify_decision: DecisionNotifier | None = None
 ) -> APIRouter:
     # Keep customer-facing Swagger focused on the purchasing API.
     router = APIRouter(include_in_schema=False)
     bearer = HTTPBearer(auto_error=False)
-    session_cookie = cfg.admin_session_cookie
+    session_cookie = configuration.admin_session_cookie
 
     async def key_identity(
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -106,7 +68,7 @@ def create_admin_router(
             raise ShopError('Vui lòng đăng nhập bằng key quản trị.', 'invalid_api_key', 401)
         key_hash = hash_api_key(credentials.credentials)
         user = await database.api_user(key_hash)
-        if user['user_id'] not in cfg.admin_ids:
+        if user['user_id'] not in configuration.admin_ids:
             raise ShopError('Tài khoản không có quyền quản trị.', 'admin_required', 403)
         return user['user_id'], key_hash
 
@@ -121,7 +83,7 @@ def create_admin_router(
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
             check_cookie_write(request)
         user_id = await database.admin_session_user(hash_api_key(token))
-        if user_id not in cfg.admin_ids:
+        if user_id not in configuration.admin_ids:
             raise ShopError('Tài khoản không có quyền quản trị.', 'admin_required', 403)
         return user_id
 
@@ -161,7 +123,7 @@ def create_admin_router(
             token,
             max_age=SESSION_TTL,
             httponly=True,
-            secure=cfg.is_production or request.url.scheme == 'https',
+            secure=configuration.is_production or request.url.scheme == 'https',
             samesite='strict',
             path=SESSION_PATH,
         )
@@ -182,7 +144,7 @@ def create_admin_router(
             session_cookie,
             path=SESSION_PATH,
             httponly=True,
-            secure=cfg.is_production or request.url.scheme == 'https',
+            secure=configuration.is_production or request.url.scheme == 'https',
             samesite='strict',
         )
         return response
@@ -191,45 +153,25 @@ def create_admin_router(
     async def overview(
         period: RevenuePeriod = Query(default='7days'), admin_id: int = Depends(authenticate)
     ):
-        now = int(time.time())
-        async with database.connect() as conn:
-            await database._expire_topups(conn, int(time.time()))
-            await conn.commit()
-            stats = dict(
-                await (
-                    await conn.execute(f"""SELECT
-                (SELECT COUNT(*) FROM products WHERE deleted_at IS NULL) AS products,
-                (SELECT COUNT(*) FROM products WHERE active=1 AND deleted_at IS NULL) AS active_products,
-                (SELECT COUNT(*) FROM inventory i JOIN products p ON p.id=i.product_id
-                    WHERE i.order_id IS NULL AND p.deleted_at IS NULL) AS stock,
-                (SELECT COUNT(*) FROM topups WHERE status='pending') AS pending_topups,
-                (SELECT COUNT(*) FROM pay2s_transactions WHERE {OPEN_ISSUE}) AS payment_issues,
-                (SELECT COUNT(*) FROM users) AS users,
-                (SELECT COUNT(*) FROM orders) AS orders,
-                (SELECT COALESCE(SUM(amount), 0) FROM orders) AS revenue
-            """)
-                ).fetchone()
-            )
-            chart = await revenue_series(conn, period, now)
-            daily_chart = chart if period == '7days' else await revenue_series(conn, '7days', now)
-        pay_cfg = await database.payment_settings(cfg)
+        overview_data = await load_overview(database, period, int(time.time()))
+        payment_configuration = await database.payment_settings(configuration)
         return {
             'admin_id': admin_id,
-            'shop_name': cfg.shop_name,
-            'demo_mode': cfg.demo_mode,
-            'stats': stats,
+            'shop_name': configuration.shop_name,
+            'demo_mode': configuration.demo_mode,
+            'stats': overview_data['stats'],
             'daily': [
                 {'day': point['key'], 'revenue': point['revenue'], 'orders': point['orders']}
-                for point in daily_chart['points']
+                for point in overview_data['daily_chart']['points']
             ],
-            'chart': chart,
+            'chart': overview_data['chart'],
             'settings': {
-                'environment': cfg.app_env,
-                'api_base_url': cfg.api_base_url,
-                'pay2s_enabled': cfg.pay2s_webhook_enabled,
-                'manual_topups_enabled': cfg.manual_topups_enabled,
+                'environment': configuration.application_environment,
+                'api_base_url': configuration.api_base_url,
+                'pay2s_enabled': configuration.pay2s_webhook_enabled,
+                'manual_topups_enabled': configuration.manual_topups_enabled,
                 **{
-                    key: pay_cfg[key]
+                    key: payment_configuration[key]
                     for key in (
                         'bank_name',
                         'bank_account',
@@ -238,11 +180,11 @@ def create_admin_router(
                         'bank_topups_enabled',
                     )
                 },
-                'usdt_bep20_enabled': pay_cfg['usdt_bep20_enabled'],
-                'usdt_bep20_wallet': pay_cfg['usdt_bep20_wallet'],
-                'usdt_vnd_rate': pay_cfg['usdt_vnd_rate'],
-                'max_concurrent_orders': cfg.max_concurrent_orders,
-                'order_max_export_mb': cfg.order_max_export_mb,
+                'usdt_bep20_enabled': payment_configuration['usdt_bep20_enabled'],
+                'usdt_bep20_wallet': payment_configuration['usdt_bep20_wallet'],
+                'usdt_vnd_rate': payment_configuration['usdt_vnd_rate'],
+                'max_concurrent_orders': configuration.max_concurrent_orders,
+                'order_max_export_mb': configuration.order_max_export_mb,
             },
         }
 
@@ -264,8 +206,8 @@ def create_admin_router(
         updates = body.model_dump()
         updates['pay2s_gateway'] = body.pay2s_gateway.upper()
         updates['bank_topups_enabled'] = 'true' if body.bank_topups_enabled else 'false'
-        await database.set_bank_settings(updates, await database.payment_settings(cfg))
-        return await database.payment_settings(cfg)
+        await database.set_bank_settings(updates, await database.payment_settings(configuration))
+        return await database.payment_settings(configuration)
 
     @router.patch('/api/admin/settings')
     async def update_settings(body: PaymentSettingsUpdate, admin_id: int = Depends(authenticate)):
@@ -289,7 +231,7 @@ def create_admin_router(
                 'usdt_bep20_enabled': 'true' if body.usdt_bep20_enabled else 'false',
             }
         )
-        return await database.payment_settings(cfg)
+        return await database.payment_settings(configuration)
 
     @router.get('/api/admin/products')
     async def products(admin_id: int = Depends(authenticate)):
@@ -344,7 +286,9 @@ def create_admin_router(
             try:
                 await notify_decision(row['user_id'], row['amount'], row['reference'], approve)
             except Exception:
-                log.warning('Admin topup saved; Telegram notification failed; topup=%s', row['id'])
+                logger.warning(
+                    'Admin topup saved; Telegram notification failed; topup=%s', row['id']
+                )
 
     @router.post('/api/admin/topups/{topup_id}/decision')
     async def decide_topup(
@@ -360,12 +304,12 @@ def create_admin_router(
     @router.get('/api/admin/transactions')
     async def all_transactions(
         status: Literal['all', 'success', 'review', 'expired', 'pending', 'closed'] = 'all',
-        q: str = Query(default='', max_length=100),
+        query: str = Query(default='', max_length=100, alias='q'),
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=20, ge=1, le=100),
         admin_id: int = Depends(authenticate),
     ):
-        return await transactions(database, status=status, query=q, offset=offset, limit=limit)
+        return await transactions(database, status=status, query=query, offset=offset, limit=limit)
 
     @router.get('/api/admin/payment-issues')
     async def issues(
@@ -383,7 +327,7 @@ def create_admin_router(
         reference: str = Query(min_length=1, max_length=64),
         admin_id: int = Depends(authenticate),
     ):
-        return await preview_target(database, cfg, issue_id, reference)
+        return await preview_target(database, configuration, issue_id, reference)
 
     @router.post('/api/admin/payment-issues/{issue_id}/resolve')
     async def resolve_payment(
@@ -394,7 +338,7 @@ def create_admin_router(
     ):
         row = await resolve_issue(
             database,
-            cfg,
+            configuration,
             issue_id,
             admin_id,
             body.action,

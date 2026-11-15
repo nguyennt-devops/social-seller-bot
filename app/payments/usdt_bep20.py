@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from app.config import Config
     from app.storage.database import Database
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # Official Binance-Peg BSC-USD (USDT BEP-20) contract on BNB Smart Chain (Chain ID 56, 18 decimals)
 USDT_BEP20_CONTRACT = '0x55d398326f99059ff775485246999027b3197955'
@@ -50,8 +50,8 @@ def wei_to_usdt_units(raw_amount: int) -> tuple[int, bool]:
     """Return thousandths of USDT and whether the amount is exactly representable."""
     if raw_amount <= 0:
         return 0, False
-    units, rem = divmod(raw_amount, WEI_PER_USDT_UNIT)
-    return units, rem == 0
+    units, remainder = divmod(raw_amount, WEI_PER_USDT_UNIT)
+    return units, remainder == 0
 
 
 def format_usdt_units(units: int) -> str:
@@ -184,8 +184,8 @@ async def _fetch_confirmed_transfers(
 ) -> list[UsdtTransfer]:
     if _hex_quantity(await _request_rpc(session, 'eth_chainId', [])) != 56:
         raise BscRpcError('PublicNode is not BNB Smart Chain mainnet (56)')
-    tip = _hex_quantity(await _request_rpc(session, 'eth_blockNumber', []))
-    last_block = tip - MIN_CONFIRMATIONS + 1
+    latest_block = _hex_quantity(await _request_rpc(session, 'eth_blockNumber', []))
+    last_block = latest_block - MIN_CONFIRMATIONS + 1
     if last_block < 1:
         return []
     first_block = max(1, last_block - INITIAL_LOOKBACK_BLOCKS)
@@ -195,14 +195,14 @@ async def _fetch_confirmed_transfers(
     transfers: list[UsdtTransfer] = []
     headers: dict[int, dict] = {}
     for start in range(first_block, last_block + 1, LOG_BLOCK_BATCH_SIZE):
-        end = min(start + LOG_BLOCK_BATCH_SIZE - 1, last_block)
+        batch_end_block = min(start + LOG_BLOCK_BATCH_SIZE - 1, last_block)
         logs = await _request_rpc(
             session,
             'eth_getLogs',
             [
                 {
                     'fromBlock': hex(start),
-                    'toBlock': hex(end),
+                    'toBlock': hex(batch_end_block),
                     'address': USDT_BEP20_CONTRACT,
                     'topics': [TRANSFER_TOPIC, None, wallet_topic],
                 }
@@ -221,7 +221,7 @@ async def _fetch_confirmed_transfers(
             if str(topics[0]).lower() != TRANSFER_TOPIC or str(topics[2]).lower() != wallet_topic:
                 continue
             block = _hex_quantity(entry.get('blockNumber'))
-            if not start <= block <= end:
+            if not start <= block <= batch_end_block:
                 continue
             if block not in headers:
                 header = await _request_rpc(session, 'eth_getBlockByNumber', [hex(block), False])
@@ -237,7 +237,7 @@ async def _fetch_confirmed_transfers(
             ):
                 raise BscRpcError('PublicNode block hash changed during scan; retry required')
             transfer = _parse_transfer(
-                entry, wallet_topic, start, end, _hex_quantity(header.get('timestamp'))
+                entry, wallet_topic, start, batch_end_block, _hex_quantity(header.get('timestamp'))
             )
             if transfer is not None:
                 transfers.append(transfer)
@@ -267,13 +267,13 @@ class UsdtBep20Watcher:
 
     def __init__(
         self,
-        cfg: Config,
-        db: Database,
+        configuration: Config,
+        database: Database,
         notify_topup: Callable[[int, int, str], Awaitable[None]] | None = None,
         interval: float = 5.0,
     ):
-        self.cfg = cfg
-        self.db = db
+        self.configuration = configuration
+        self.database = database
         self.notify_topup = notify_topup
         self.interval = interval
         self._task: asyncio.Task | None = None
@@ -303,10 +303,10 @@ class UsdtBep20Watcher:
             self._session = None
 
     async def poll_once(self) -> list[dict]:
-        settings = await self.db.payment_settings(self.cfg)
+        settings = await self.database.payment_settings(self.configuration)
         if not settings['usdt_bep20_enabled'] or not settings['usdt_bep20_wallet']:
             return []
-        if not await self.db.has_active_usdt_topups():
+        if not await self.database.has_active_usdt_topups():
             return []
         wallet = settings['usdt_bep20_wallet']
         progress = ScanProgress(
@@ -320,7 +320,7 @@ class UsdtBep20Watcher:
         if not transfers:
             self._scan_wallet, self._scan_block = wallet, progress.scanned_block
             return []
-        credited = await self.db.apply_usdt_transfers(
+        credited = await self.database.apply_usdt_transfers(
             transfers, settings['usdt_bep20_wallet'], settings['usdt_vnd_rate']
         )
         self._scan_wallet, self._scan_block = wallet, progress.scanned_block
@@ -329,7 +329,7 @@ class UsdtBep20Watcher:
                 try:
                     await self.notify_topup(item['user_id'], item['amount'], item['reference'])
                 except Exception:
-                    log.warning(
+                    logger.warning(
                         'USDT topup credited but Telegram notification failed; topup=%s',
                         item['topup_id'],
                     )
@@ -341,8 +341,8 @@ class UsdtBep20Watcher:
                 await self.poll_once()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
-                log.warning('USDT BEP-20 watcher cycle error: %s', exc)
+            except Exception as error:
+                logger.warning('USDT BEP-20 watcher cycle error: %s', error)
             try:
                 await asyncio.wait_for(self._stopped.wait(), timeout=self.interval)
             except asyncio.TimeoutError:

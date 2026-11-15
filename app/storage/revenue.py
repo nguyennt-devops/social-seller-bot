@@ -10,7 +10,7 @@ from app.constants import LOCAL_TZ
 RevenuePeriod = Literal['12months', '7days', '24hours']
 
 
-async def revenue_series(conn: aiosqlite.Connection, period: RevenuePeriod, now: int):
+async def revenue_series(connection: aiosqlite.Connection, period: RevenuePeriod, now: int):
     local = datetime.fromtimestamp(now, LOCAL_TZ)
     if period == '12months':
         current = local.year * 12 + local.month - 1
@@ -30,16 +30,16 @@ async def revenue_series(conn: aiosqlite.Connection, period: RevenuePeriod, now:
         labels = [date.strftime('%m/%y') for date in dates]
     elif period == '24hours':
         current = local.replace(minute=0, second=0, microsecond=0)
-        dates = [current - timedelta(hours=23 - i) for i in range(24)]
+        dates = [current - timedelta(hours=23 - index) for index in range(24)]
         key_format, sql_format = '%Y-%m-%dT%H:00', '%Y-%m-%dT%H:00'
         labels = [date.strftime('%H:00') for date in dates]
     else:
         current = local.replace(hour=0, minute=0, second=0, microsecond=0)
-        dates = [current - timedelta(days=6 - i) for i in range(7)]
+        dates = [current - timedelta(days=6 - index) for index in range(7)]
         key_format, sql_format = '%Y-%m-%d', '%Y-%m-%d'
         labels = [f'{date.day}/{date.month}' for date in dates]
     rows = await (
-        await conn.execute(
+        await connection.execute(
             f"""SELECT strftime('{sql_format}', created_at, 'unixepoch', '+7 hours') AS bucket,
                 SUM(amount) AS revenue, COUNT(*) AS orders FROM orders
                 WHERE created_at >= ? AND created_at <= ? GROUP BY bucket""",

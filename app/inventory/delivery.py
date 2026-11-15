@@ -21,12 +21,12 @@ def _export(database_path, order, directory, zip_threshold, max_bytes, cancelled
     filename = order['order_id'] + '.txt'
     path = Path(directory) / filename
     # Read-only connection; the transaction keeps a consistent snapshot of the order.
-    conn = sqlite3.connect(Path(database_path).resolve().as_uri() + '?mode=ro', uri=True)
-    conn.row_factory = sqlite3.Row
+    connection = sqlite3.connect(Path(database_path).resolve().as_uri() + '?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
     try:
         fields = format_fields(order['format'])
-        conn.execute('BEGIN')
-        cursor = conn.execute(
+        connection.execute('BEGIN')
+        cursor = connection.execute(
             f'SELECT {", ".join(fields)} FROM inventory WHERE order_id=? ORDER BY id',
             (order['id'],),
         )
@@ -51,7 +51,7 @@ def _export(database_path, order, directory, zip_threshold, max_bytes, cancelled
         if count != order['quantity']:
             raise ShopError('Chưa thể tải hàng. Vui lòng gửi mã đơn cho hỗ trợ.')
     finally:
-        conn.close()
+        connection.close()
     if size > zip_threshold:
         archive_path = path.with_suffix('.zip')
         with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
@@ -66,18 +66,18 @@ def _export(database_path, order, directory, zip_threshold, max_bytes, cancelled
 
 
 @asynccontextmanager
-async def order_file(db, order_id, user_id, cfg):
-    order = await db.order_info(order_id, user_id)
+async def order_file(database, order_id, user_id, configuration):
+    order = await database.order_info(order_id, user_id)
     with TemporaryDirectory(prefix='seller-order-') as directory:
         cancelled = threading.Event()
         task = asyncio.create_task(
             asyncio.to_thread(
                 _export,
-                db.path,
+                database.path,
                 dict(order),
                 directory,
-                cfg.order_zip_threshold_mb * 1024 * 1024,
-                db.max_order_bytes,
+                configuration.order_zip_threshold_mb * 1024 * 1024,
+                database.max_order_bytes,
                 cancelled,
             )
         )

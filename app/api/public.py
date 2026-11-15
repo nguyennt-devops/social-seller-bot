@@ -29,10 +29,10 @@ api_key_query = APIKeyQuery(
 )
 
 
-def create_public_router(database: Database, cfg: Config) -> APIRouter:
+def create_public_router(database: Database, configuration: Config) -> APIRouter:
     """Customer GET endpoints; every purchase still uses the same atomic database checkout."""
     router = APIRouter()
-    limiter = OrderLimiter(database, cfg)
+    limiter = OrderLimiter(database, configuration)
 
     async def authenticate(api_key: str | None = Depends(api_key_query)) -> Principal:
         if api_key is None or not valid_api_key(api_key):
@@ -50,9 +50,7 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
     async def order_response(
         order_id: int | str, principal: Principal, background: BackgroundTasks
     ):
-        row, accounts = await database.order(
-            order_id, principal.user_id, include_product_type=True
-        )
+        row, accounts = await database.order(order_id, principal.user_id, include_product_type=True)
         account_payload = [
             EmailAccountResponse(
                 **{field: account[field] for field in EmailAccountResponse.model_fields}
@@ -96,7 +94,10 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
         rows = await database.products(limit=-1)
         return {
             'items': [
-                {k: row[k] for k in ('id', 'name', 'price', 'stock', 'format', 'product_type')}
+                {
+                    field_name: row[field_name]
+                    for field_name in ('id', 'name', 'price', 'stock', 'format', 'product_type')
+                }
                 for row in rows
             ]
         }
@@ -170,8 +171,14 @@ def create_public_router(database: Database, cfg: Config) -> APIRouter:
             'has_more': len(rows) > limit,
             'items': [
                 {
-                    k: row[k]
-                    for k in ('order_id', 'product_id', 'product_name', 'quantity', 'amount')
+                    field_name: row[field_name]
+                    for field_name in (
+                        'order_id',
+                        'product_id',
+                        'product_name',
+                        'quantity',
+                        'amount',
+                    )
                 }
                 for row in rows[:limit]
             ],

@@ -33,7 +33,9 @@ class CallbackAnswerTests(unittest.IsolatedAsyncioTestCase):
             (TelegramBadRequest, 'Bad Request: message text is empty'),
             (TelegramNetworkError, 'Connection lost'),
         ):
-            error = error_type(method=AnswerCallbackQuery(callback_query_id='test'), message=message)
+            error = error_type(
+                method=AnswerCallbackQuery(callback_query_id='test'), message=message
+            )
             call = SimpleNamespace(answer=AsyncMock(side_effect=error))
             with self.assertRaises(error_type):
                 await answer_callback(call)

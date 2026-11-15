@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Check, LoaderCircle, Search } from "lucide-react";
-import { Modal } from "./components";
-import { message, money, time } from "./api";
+import { Modal } from "./components/Modal";
+import { getErrorMessage, formatMoney, formatTimestamp } from "./formatting";
 import type { PaymentIssue, PaymentTarget } from "./types";
 
 export type IssueResolution = {
@@ -37,7 +37,7 @@ export default function IssueForm({
     try {
       setTarget(await preview(reference.trim()));
     } catch (error) {
-      setError(message(error));
+      setError(getErrorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -54,7 +54,7 @@ export default function IssueForm({
         note: note.trim(),
       });
     } catch (error) {
-      setError(message(error));
+      setError(getErrorMessage(error));
       setBusy(false);
     }
   }
@@ -82,12 +82,12 @@ export default function IssueForm({
         </div>
         <div className="settings-row">
           <span>Thời gian ghi nhận</span>
-          <strong>{time(issue.received_at)}</strong>
+          <strong>{formatTimestamp(issue.received_at)}</strong>
         </div>
       </div>
       <div className="confirm-amount">
         <span>Số tiền thực nhận</span>
-        <strong>{money(issue.amount)}</strong>
+        <strong>{formatMoney(issue.amount)}</strong>
       </div>
       <div className="format-box">
         <span>Nội dung chuyển khoản</span>
@@ -119,7 +119,7 @@ export default function IssueForm({
             <div className="settings-row">
               <span>Xử lý lúc</span>
               <strong>
-                {issue.resolved_at ? time(issue.resolved_at) : "—"}
+                {issue.resolved_at ? formatTimestamp(issue.resolved_at) : "—"}
               </strong>
             </div>
           </div>
@@ -188,7 +188,7 @@ export default function IssueForm({
                       {target.full_name} · User {target.user_id}
                     </strong>
                     <p>
-                      {target.reference} · {money(target.amount)}
+                      {target.reference} · {formatMoney(target.amount)}
                     </p>
                   </div>
                 )}

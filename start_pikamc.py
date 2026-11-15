@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from app.config import BASE_DIR, load_config
 
-log = logging.getLogger('pikamc')
+logger = logging.getLogger('pikamc')
 VERSION = '2026.10.1'
 # SHA-256 digests published on the official cloudflare/cloudflared release assets.
 DIGESTS = {
@@ -50,7 +50,7 @@ def cloudflared_binary(cache_root):
     if binary.is_file() and file_digest(binary) == DIGESTS[arch]:
         binary.chmod(0o700)
         return binary
-    log.info('Downloading official cloudflared %s (%s)...', VERSION, arch)
+    logger.info('Downloading official cloudflared %s (%s)...', VERSION, arch)
     url = f'https://github.com/cloudflare/cloudflared/releases/download/{VERSION}/cloudflared-linux-{arch}'
     temporary = None
     try:
@@ -75,15 +75,15 @@ def cloudflared_binary(cache_root):
             temporary.unlink(missing_ok=True)
 
 
-def wait_for_api(bot, cfg, stopped, timeout=60):
+def wait_for_api(bot, configuration, stopped, timeout=60):
     deadline = time.monotonic() + timeout
     while not stopped.is_set() and time.monotonic() < deadline:
         if bot.poll() is not None:
             raise RuntimeError('Bot đã dừng trước khi API sẵn sàng; kiểm tra log phía trên.')
-        connection = http.client.HTTPConnection('127.0.0.1', cfg.api_bind_port, timeout=1)
+        connection = http.client.HTTPConnection('127.0.0.1', configuration.api_bind_port, timeout=1)
         try:
             connection.request(
-                'GET', '/health', headers={'Host': urlsplit(cfg.api_base_url).hostname}
+                'GET', '/health', headers={'Host': urlsplit(configuration.api_base_url).hostname}
             )
             response = connection.getresponse()
             if response.status == 200 and json.loads(response.read(1024)).get('status') == 'ok':
@@ -120,7 +120,7 @@ def transport_protocol():
     return protocol
 
 
-def supervise(cfg, binary, token, protocol='http2'):
+def supervise(configuration, binary, token, protocol='http2'):
     stopped = threading.Event()
     children = []
     old_handlers = {}
@@ -137,7 +137,7 @@ def supervise(cfg, binary, token, protocol='http2'):
             start_new_session=True,
         )
         children.append(bot)
-        if not wait_for_api(bot, cfg, stopped):
+        if not wait_for_api(bot, configuration, stopped):
             return 0
         allowed = (
             'PATH',
@@ -163,14 +163,16 @@ def supervise(cfg, binary, token, protocol='http2'):
             start_new_session=True,
         )
         children.append(tunnel)
-        log.info(
-            'Local API is ready. Starting Cloudflare Tunnel (%s) for %s', protocol, cfg.api_base_url
+        logger.info(
+            'Local API is ready. Starting Cloudflare Tunnel (%s) for %s',
+            protocol,
+            configuration.api_base_url,
         )
         while not stopped.wait(0.5):
             for name, process in (('bot', bot), ('cloudflared', tunnel)):
                 code = process.poll()
                 if code is not None:
-                    log.error('%s stopped (exit %s); stopping both processes.', name, code)
+                    logger.error('%s stopped (exit %s); stopping both processes.', name, code)
                     return code or 1
         return 0
     finally:
@@ -184,17 +186,17 @@ def supervise(cfg, binary, token, protocol='http2'):
 def main():
     logging.basicConfig(level=logging.INFO, format='[PIKAMC] %(message)s')
     try:
-        cfg = load_config()
-        if not cfg.is_production or not cfg.api_enabled:
+        configuration = load_config()
+        if not configuration.is_production or not configuration.api_enabled:
             raise ValueError('Launcher tunnel cần APP_ENV=production và API_ENABLED=true.')
         token = os.getenv('CLOUDFLARE_TUNNEL_TOKEN', '').strip()
         if not token or any(character.isspace() for character in token):
             raise ValueError('Điền riêng token tunnel vào CLOUDFLARE_TUNNEL_TOKEN trong .env.')
         protocol = transport_protocol()
         binary = cloudflared_binary(BASE_DIR / '.runtime' / 'cloudflared')
-        return supervise(cfg, binary, token, protocol)
-    except (OSError, ValueError, RuntimeError) as exc:
-        log.error('%s', exc)
+        return supervise(configuration, binary, token, protocol)
+    except (OSError, ValueError, RuntimeError) as error:
+        logger.error('%s', error)
         return 1
 
 

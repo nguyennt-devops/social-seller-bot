@@ -15,8 +15,8 @@ from app.telegram.routing import create_dispatcher
 
 
 class Shop:
-    def __init__(self, cfg: Config, db: Database):
-        self.context = BotContext(cfg, db)
+    def __init__(self, configuration: Config, database: Database):
+        self.context = BotContext(configuration, database)
         self.accounts = AccountHandlers(self.context)
         self.catalog = CatalogHandlers(self.context, self.accounts)
         self.orders = OrderHandlers(self.context)
@@ -27,16 +27,16 @@ class Shop:
         )
 
     @property
-    def cfg(self) -> Config:
-        return self.context.cfg
+    def configuration(self) -> Config:
+        return self.context.configuration
 
-    @cfg.setter
-    def cfg(self, value: Config):
-        self.context.cfg = value
+    @configuration.setter
+    def configuration(self, value: Config):
+        self.context.configuration = value
 
     @property
-    def db(self) -> Database:
-        return self.context.db
+    def database(self) -> Database:
+        return self.context.database
 
     def dispatcher(self) -> Dispatcher:
         return create_dispatcher(self)

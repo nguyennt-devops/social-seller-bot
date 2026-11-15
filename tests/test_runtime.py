@@ -24,12 +24,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_services(self, environment):
         with tempfile.TemporaryDirectory() as temp:
-            cfg = Config(
+            configuration = Config(
                 bot_token='123456:FAKE_TEST_TOKEN',
                 admin_ids=frozenset({999}),
-                db_path=str(Path(temp) / 'shop.db'),
+                database_path=str(Path(temp) / 'shop.db'),
                 api_port=0,
-                app_env=environment,
+                application_environment=environment,
                 platform_port=0,
                 api_base_url='https://api.example.com',
                 pay2s_webhook_enabled=True,
@@ -39,12 +39,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 bank_name='ACB',
                 bank_owner='SHOP',
             )
-            db = Database(cfg.db_path)
-            await db.init()
-            await db.ensure_user(1, None, 'Customer')
-            await db.set_language(1, 'en')
-            topup = await db.create_topup(1, 20000)
-            shop = Shop(cfg, db)
+            database = Database(configuration.database_path)
+            await database.initialize()
+            await database.ensure_user(1, None, 'Customer')
+            await database.set_language(1, 'en')
+            topup = await database.create_topup(1, 20000)
+            shop = Shop(configuration, database)
             real_server_class = uvicorn.Server
             servers = []
             checks = []
@@ -74,7 +74,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                         response = await client.post(
                             '/api/webhooks/pay2s',
                             headers={
-                                'Authorization': 'Bearer ' + cfg.pay2s_webhook_token,
+                                'Authorization': 'Bearer ' + configuration.pay2s_webhook_token,
                             },
                             json={
                                 'transactions': [
@@ -82,7 +82,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                                         'id': 999,
                                         'gateway': 'ACB',
                                         'transactionNumber': 'RUNTIME-999',
-                                        'accountNumber': cfg.bank_account,
+                                        'accountNumber': configuration.bank_account,
                                         'transferAmount': 20000,
                                         'transferType': 'IN',
                                         'content': f'{topup["reference"]}',
@@ -97,7 +97,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(shop, 'dispatcher', return_value=polling),
                 patch('uvicorn.Server', side_effect=capture_server),
             ):
-                async with Bot(cfg.bot_token) as bot:
+                async with Bot(configuration.bot_token) as bot:
                     with patch.object(bot, 'send_message', new_callable=AsyncMock) as notification:
                         notification.return_value = Message(
                             message_id=100, date=1, chat=Chat(id=1, type='private')
@@ -107,12 +107,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(notification.call_args.args[0], 1)
                         self.assertIn('Topup successful', notification.call_args.args[1])
             self.assertEqual(checks, [{'status': 'ok'}, 200, 401, {'success': True}])
-            self.assertEqual((await db.user(1))['balance'], 20000)
+            self.assertEqual((await database.user(1))['balance'], 20000)
             self.assertFalse(polling.options['handle_signals'])
             self.assertFalse(polling.options['close_bot_session'])
             self.assertTrue(servers[0].should_exit)
             self.assertEqual(
-                servers[0].config.host, '0.0.0.0' if cfg.is_production else '127.0.0.1'
+                servers[0].config.host, '0.0.0.0' if configuration.is_production else '127.0.0.1'
             )
             polling.storage.close.assert_awaited_once()
 

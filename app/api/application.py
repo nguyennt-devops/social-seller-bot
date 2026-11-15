@@ -20,24 +20,25 @@ from app.storage.database import Database
 
 
 def create_app(
-    cfg: Config,
-    db: Database | None = None,
+    configuration: Config,
+    database: Database | None = None,
     notify_topup: TopupNotifier | None = None,
     notify_topup_decision: DecisionNotifier | None = None,
 ) -> FastAPI:
-    database = db if db is not None else Database(cfg.db_path)
+    if database is None:
+        database = Database(configuration.database_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await database.init()
+        await database.initialize()
         yield
 
     app = FastAPI(
-        title=cfg.shop_name + ' — Hướng dẫn API',
+        title=configuration.shop_name + ' — Hướng dẫn API',
         version='1.0.0',
         lifespan=lifespan,
         description=API_DESCRIPTION,
-        servers=[{'url': cfg.api_base_url}] if cfg.is_production else None,
+        servers=[{'url': configuration.api_base_url}] if configuration.is_production else None,
         openapi_tags=[
             {'name': name} for name in ('1. Số dư', '2. Sản phẩm', '3. Mua hàng', '4. Đơn đã mua')
         ],
@@ -48,10 +49,10 @@ def create_app(
         },
     )
 
-    if cfg.is_production:
+    if configuration.is_production:
         app.add_middleware(
             TrustedHostMiddleware,
-            allowed_hosts=[urlsplit(cfg.api_base_url).hostname],
+            allowed_hosts=[urlsplit(configuration.api_base_url).hostname],
             www_redirect=False,
         )
 
@@ -64,17 +65,17 @@ def create_app(
         return response
 
     @app.exception_handler(ShopError)
-    async def shop_error(request: Request, exc: ShopError):
+    async def shop_error(request: Request, error: ShopError):
         return JSONResponse(
-            status_code=exc.status_code,
-            content={'error': {'code': exc.code, 'message': str(exc)}},
+            status_code=error.status_code,
+            content={'error': {'code': error.code, 'message': str(error)}},
             headers={'Retry-After': '2'}
-            if exc.code in ('order_in_progress', 'server_busy')
+            if error.code in ('order_in_progress', 'server_busy')
             else None,
         )
 
     @app.exception_handler(RequestValidationError)
-    async def invalid_request(request: Request, exc: RequestValidationError):
+    async def invalid_request(request: Request, error: RequestValidationError):
         messages = {
             'product_id': 'Mã sản phẩm chưa đúng.',
             'quantity': 'Số lượng phải từ 1 đến 100.',
@@ -83,7 +84,7 @@ def create_app(
             'limit': 'Số lượng hiển thị phải từ 1 đến 100.',
             'max_unit_price': 'Giá tối đa phải từ 1.',
         }
-        errors = exc.errors()
+        errors = error.errors()
         field = str(errors[0]['loc'][-1]) if errors and errors[0]['loc'] else ''
         return JSONResponse(
             status_code=422,
@@ -97,13 +98,13 @@ def create_app(
 
     @app.get('/health', include_in_schema=False)
     async def health():
-        async with database.connect() as conn:
-            await conn.execute('SELECT 1')
+        async with database.connect() as connection:
+            await connection.execute('SELECT 1')
         return {'status': 'ok'}
 
-    database.max_order_bytes = cfg.order_max_export_mb * 1024 * 1024
-    app.include_router(create_public_router(database, cfg))
-    app.include_router(create_webhook_router(cfg, database, notify_topup))
-    app.include_router(create_admin_router(cfg, database, notify_topup_decision))
+    database.max_order_bytes = configuration.order_max_export_mb * 1024 * 1024
+    app.include_router(create_public_router(database, configuration))
+    app.include_router(create_webhook_router(configuration, database, notify_topup))
+    app.include_router(create_admin_router(configuration, database, notify_topup_decision))
     app.mount('/admin/assets', StaticFiles(directory=ASSETS / 'assets', check_dir=False))
     return app

@@ -20,8 +20,10 @@ def create_dispatcher(shop: Shop) -> Dispatcher:
     router.message.outer_middleware(guard)
     router.callback_query.outer_middleware(guard)
     router.message.register(shop.admin.admin_key, Command('admin'))
-    router.message.register(shop.admin.redirect, F.from_user.id.in_(shop.cfg.admin_ids))
-    router.callback_query.register(shop.admin.redirect, F.from_user.id.in_(shop.cfg.admin_ids))
+    router.message.register(shop.admin.redirect, F.from_user.id.in_(shop.configuration.admin_ids))
+    router.callback_query.register(
+        shop.admin.redirect, F.from_user.id.in_(shop.configuration.admin_ids)
+    )
     router.message.register(shop.accounts.home, CommandStart())
     for handler, commands in (
         (shop.catalog.catalog, ('menu', 'buy', 'mua')),

@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.constants import PAGE_SIZE
 from app.errors import ShopError
-from app.i18n import tr
+from app.i18n import translate
 from app.telegram.context import BotContext, HandlerGroup
 from app.telegram.handlers.accounts import AccountHandlers
 from app.telegram.ui import callback_data, keyboard, money, present, support_footer
@@ -23,75 +23,83 @@ class CatalogHandlers(HandlerGroup):
 
     async def catalog(self, event, state: FSMContext, page=0):
         await state.clear()
-        rows = await self.db.products(offset=page * PAGE_SIZE, limit=PAGE_SIZE + 1)
-        b = InlineKeyboardBuilder()
-        for p in rows[:PAGE_SIZE]:
-            stock = tr('Còn {p0}', p0=p['stock']) if p['stock'] else tr('Hết')
-            b.row(
+        rows = await self.database.products(offset=page * PAGE_SIZE, limit=PAGE_SIZE + 1)
+        buttons = InlineKeyboardBuilder()
+        for product in rows[:PAGE_SIZE]:
+            stock = (
+                translate('Còn {p0}', p0=product['stock']) if product['stock'] else translate('Hết')
+            )
+            buttons.row(
                 InlineKeyboardButton(
-                    text=f'📧 {p["name"]} | {money(p["price"])} | {stock}',
-                    callback_data=f'product:{p["id"]}',
+                    text=f'📧 {product["name"]} | {money(product["price"])} | {stock}',
+                    callback_data=f'product:{product["id"]}',
                 )
             )
-        nav = []
+        navigation_buttons = []
         if page:
-            nav.append(
-                InlineKeyboardButton(text=tr('← Trước'), callback_data=f'catalog:{page - 1}')
+            navigation_buttons.append(
+                InlineKeyboardButton(text=translate('← Trước'), callback_data=f'catalog:{page - 1}')
             )
         if len(rows) > PAGE_SIZE:
-            nav.append(InlineKeyboardButton(text=tr('Sau →'), callback_data=f'catalog:{page + 1}'))
-        if nav:
-            b.row(*nav)
-        b.row(InlineKeyboardButton(text=tr('← Menu Chính'), callback_data='menu:home'))
-        text = tr('🛍 <b>{p0}</b>\n\nChọn sản phẩm muốn mua:', p0=escape(self.cfg.shop_name))
+            navigation_buttons.append(
+                InlineKeyboardButton(text=translate('Sau →'), callback_data=f'catalog:{page + 1}')
+            )
+        if navigation_buttons:
+            buttons.row(*navigation_buttons)
+        buttons.row(InlineKeyboardButton(text=translate('← Menu Chính'), callback_data='menu:home'))
+        text = translate(
+            '🛍 <b>{p0}</b>\n\nChọn sản phẩm muốn mua:', p0=escape(self.configuration.shop_name)
+        )
         if not rows:
-            text += tr('\nHiện chưa có sản phẩm.')
-        await present(event, text, b.as_markup())
+            text += translate('\nHiện chưa có sản phẩm.')
+        await present(event, text, buttons.as_markup())
 
     async def product(self, call: CallbackQuery, state: FSMContext):
         await state.clear()
-        p = await self.db.product(int(callback_data(call).split(':')[1]))
-        if not p or not p['active']:
-            raise ShopError(tr('Sản phẩm không còn được bán.'))
+        product = await self.database.product(int(callback_data(call).split(':')[1]))
+        if not product or not product['active']:
+            raise ShopError(translate('Sản phẩm không còn được bán.'))
         rows = [
             [
-                (tr('📖 Hướng dẫn'), f'product_action:{p["id"]}:guide'),
-                (tr('🛡 Bảo hành'), f'product_action:{p["id"]}:warranty'),
+                (translate('📖 Hướng dẫn'), f'product_action:{product["id"]}:guide'),
+                (translate('🛡 Bảo hành'), f'product_action:{product["id"]}:warranty'),
             ],
             [
-                (tr('⚡ Mua Ngay'), f'quantity:{p["id"]}'),
-                ('🔌 API', f'product_action:{p["id"]}:api'),
+                (translate('⚡ Mua Ngay'), f'quantity:{product["id"]}'),
+                ('🔌 API', f'product_action:{product["id"]}:api'),
             ],
-            [(tr('← Quay Lại'), 'menu:products')],
+            [(translate('← Quay Lại'), 'menu:products')],
         ]
-        description = p['description'].strip()
-        if description == 'Format: ' + p['format']:
+        description = product['description'].strip()
+        if description == 'Format: ' + product['format']:
             description = ''
         lines = [
-            f'<b>{escape(p["name"])}</b>',
-            tr('💰 Giá: <b>{p0}</b>', p0=money(p['price'])),
-            f'📋 Format: <code>{escape(p["format"])}</code>',
-            tr('📦 Còn: {p0}', p0=p['stock']) if p['stock'] else tr('📦 Tạm hết hàng'),
+            f'<b>{escape(product["name"])}</b>',
+            translate('💰 Giá: <b>{p0}</b>', p0=money(product['price'])),
+            f'📋 Format: <code>{escape(product["format"])}</code>',
+            translate('📦 Còn: {p0}', p0=product['stock'])
+            if product['stock']
+            else translate('📦 Tạm hết hàng'),
         ]
         if description:
             lines.extend(['', escape(description)])
-        await present(call, '\n'.join(lines) + support_footer(self.cfg), keyboard(rows))
+        await present(call, '\n'.join(lines) + support_footer(self.configuration), keyboard(rows))
 
     async def product_action(self, call: CallbackQuery, state: FSMContext):
         await state.clear()
         _, raw_id, action = callback_data(call).split(':')
         product_id = int(raw_id)
-        product = await self.db.product(product_id)
+        product = await self.database.product(product_id)
         if product is None or not product['active']:
-            raise ShopError(tr('Sản phẩm không còn được bán.'))
+            raise ShopError(translate('Sản phẩm không còn được bán.'))
         if action == 'api':
             await self.accounts.api_docs(call, state, product_id=product_id)
             return
         if action == 'guide':
             text = (
-                tr('📖 <b>Hướng Dẫn Mua Hàng</b>\n')
+                translate('📖 <b>Hướng Dẫn Mua Hàng</b>\n')
                 + escape(product['name'])
-                + tr(
+                + translate(
                     '\n'
                     '\n'
                     '1. Bấm Mua ngay và nhập số lượng.\n'
@@ -106,13 +114,13 @@ class CatalogHandlers(HandlerGroup):
             )
         else:
             text = (
-                tr('🛡 <b>Bảo Hành</b>\n')
+                translate('🛡 <b>Bảo Hành</b>\n')
                 + escape(product['name'])
                 + '\n\n'
-                + escape(tr(self.cfg.warranty_text))
+                + escape(translate(self.configuration.warranty_text))
             )
-        text += support_footer(self.cfg)
-        await present(call, text, keyboard([[(tr('← Quay Lại'), f'product:{product_id}')]]))
+        text += support_footer(self.configuration)
+        await present(call, text, keyboard([[(translate('← Quay Lại'), f'product:{product_id}')]]))
 
     async def page_catalog(self, call: CallbackQuery, state: FSMContext):
         await self.catalog(call, state, int(callback_data(call).split(':')[1]))

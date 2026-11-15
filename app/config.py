@@ -13,7 +13,7 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 class Config:
     bot_token: str
     admin_ids: frozenset[int]
-    db_path: str = str(BASE_DIR / 'shopmail.db')
+    database_path: str = str(BASE_DIR / 'shopmail.db')
     shop_name: str = 'Social Account Store'
     support_username: str = ''
     bank_name: str = ''
@@ -23,7 +23,7 @@ class Config:
     warranty_text: str = 'Gửi mã đơn và mô tả lỗi cho hỗ trợ để được kiểm tra.'
     manual_topups_enabled: bool = False
     api_enabled: bool = True
-    app_env: str = 'development'
+    application_environment: str = 'development'
     admin_session_cookie: str = 'bot_manager_session'
     demo_mode: bool = False
     api_host: str = '127.0.0.1'
@@ -60,7 +60,7 @@ class Config:
 
     @property
     def is_production(self):
-        return self.app_env == 'production'
+        return self.application_environment == 'production'
 
     @property
     def api_bind_host(self):
@@ -74,8 +74,8 @@ class Config:
 def _port(name: str, value: str) -> int:
     try:
         port = int(value)
-    except ValueError as exc:
-        raise ValueError(f'{name} phải là số nguyên từ 1 đến 65535.') from exc
+    except ValueError as error:
+        raise ValueError(f'{name} phải là số nguyên từ 1 đến 65535.') from error
     if not 1 <= port <= 65535:
         raise ValueError(f'{name} phải từ 1 đến 65535.')
     return port
@@ -83,11 +83,13 @@ def _port(name: str, value: str) -> int:
 
 def load_config() -> Config:
     load_dotenv(BASE_DIR / '.env')
-    app_env = os.getenv('APP_ENV', 'development').strip().lower()
-    app_env = {'dev': 'development', 'developer': 'development', 'prod': 'production'}.get(
-        app_env, app_env
-    )
-    if app_env not in ('development', 'production'):
+    application_environment = os.getenv('APP_ENV', 'development').strip().lower()
+    application_environment = {
+        'dev': 'development',
+        'developer': 'development',
+        'prod': 'production',
+    }.get(application_environment, application_environment)
+    if application_environment not in ('development', 'production'):
         raise ValueError('APP_ENV phải là development hoặc production.')
     api_enabled = os.getenv('API_ENABLED', 'true').lower() == 'true'
     token = os.getenv('BOT_TOKEN', '').strip()
@@ -97,31 +99,35 @@ def load_config() -> Config:
         )
     try:
         admins = frozenset(
-            int(x.strip()) for x in os.getenv('ADMIN_IDS', '').split(',') if x.strip()
+            int(admin_identifier.strip())
+            for admin_identifier in os.getenv('ADMIN_IDS', '').split(',')
+            if admin_identifier.strip()
         )
-    except ValueError as exc:
+    except ValueError as error:
         raise ValueError(
             'ADMIN_IDS phải là Telegram user ID dạng số, phân cách bằng dấu phẩy.'
-        ) from exc
-    if not admins or any(x <= 0 for x in admins):
+        ) from error
+    if not admins or any(admin_identifier <= 0 for admin_identifier in admins):
         raise ValueError('Cần ít nhất một Telegram user ID hợp lệ trong ADMIN_IDS.')
-    db_path = Path(os.getenv('DB_PATH', 'shopmail.db'))
-    if not db_path.is_absolute():
-        db_path = BASE_DIR / db_path
+    database_path = Path(os.getenv('DB_PATH', 'shopmail.db'))
+    if not database_path.is_absolute():
+        database_path = BASE_DIR / database_path
     api_base_url = (
-        os.getenv('API_BASE_URL', '' if app_env == 'production' else Config.api_base_url)
+        os.getenv(
+            'API_BASE_URL', '' if application_environment == 'production' else Config.api_base_url
+        )
         .strip()
         .rstrip('/')
     )
-    if app_env == 'production' and api_enabled and not api_base_url:
+    if application_environment == 'production' and api_enabled and not api_base_url:
         raise ValueError('Production cần API_BASE_URL là domain HTTPS công khai.')
     if not api_base_url and not api_enabled:
         api_base_url = Config.api_base_url
     try:
         parsed_url = urlsplit(api_base_url)
         url_port = parsed_url.port
-    except ValueError as exc:
-        raise ValueError('API_BASE_URL không hợp lệ.') from exc
+    except ValueError as error:
+        raise ValueError('API_BASE_URL không hợp lệ.') from error
     if (
         parsed_url.scheme not in ('http', 'https')
         or not parsed_url.hostname
@@ -135,7 +141,7 @@ def load_config() -> Config:
             'API_BASE_URL phải là URL gốc http/https, không chứa thông tin đăng nhập, đường dẫn hay query.'
         )
     api_host, api_port, platform_port = Config.api_host, Config.api_port, Config.platform_port
-    if app_env == 'production':
+    if application_environment == 'production':
         if api_enabled:
             hostname = parsed_url.hostname.lower()
             local_host = hostname == 'localhost' or hostname.endswith('.localhost')
@@ -160,7 +166,10 @@ def load_config() -> Config:
     else:
         api_host = os.getenv('API_HOST', Config.api_host).strip()
         api_port = _port('API_PORT', os.getenv('API_PORT', str(Config.api_port)))
-    bank = [os.getenv(k, '').strip() for k in ('BANK_NAME', 'BANK_ACCOUNT', 'BANK_OWNER')]
+    bank = [
+        os.getenv(environment_variable, '').strip()
+        for environment_variable in ('BANK_NAME', 'BANK_ACCOUNT', 'BANK_OWNER')
+    ]
     if any(bank) and not all(bank):
         raise ValueError('Cần điền đủ BANK_NAME, BANK_ACCOUNT, BANK_OWNER hoặc để trống cả ba.')
     pay2s_enabled = os.getenv('PAY2S_WEBHOOK_ENABLED', 'false').lower() == 'true'
@@ -181,19 +190,19 @@ def load_config() -> Config:
     if usdt_wallet and (
         len(usdt_wallet) != 42
         or not usdt_wallet.startswith('0x')
-        or any(ch not in '0123456789abcdefABCDEF' for ch in usdt_wallet[2:])
+        or any(character not in '0123456789abcdefABCDEF' for character in usdt_wallet[2:])
     ):
         raise ValueError('USDT_BEP20_WALLET phải là địa chỉ ví BEP-20 hợp lệ (0x + 40 ký tự hex).')
     try:
         usdt_rate = int(os.getenv('USDT_VND_RATE', str(Config.usdt_vnd_rate)))
-    except ValueError as exc:
-        raise ValueError('USDT_VND_RATE phải là số nguyên dương.') from exc
+    except ValueError as error:
+        raise ValueError('USDT_VND_RATE phải là số nguyên dương.') from error
     if not 1000 <= usdt_rate <= 1_000_000:
         raise ValueError('USDT_VND_RATE phải từ 1000 đến 1000000.')
     try:
         usdt_interval = int(os.getenv('USDT_POLL_INTERVAL', str(Config.usdt_poll_interval)))
-    except ValueError as exc:
-        raise ValueError('USDT_POLL_INTERVAL phải là số nguyên dương.') from exc
+    except ValueError as error:
+        raise ValueError('USDT_POLL_INTERVAL phải là số nguyên dương.') from error
     if not 2 <= usdt_interval <= 300:
         raise ValueError('USDT_POLL_INTERVAL phải từ 2 đến 300 giây.')
     order_settings = {}
@@ -205,8 +214,8 @@ def load_config() -> Config:
     ):
         try:
             value = int(os.getenv(field.upper(), str(getattr(Config, field))))
-        except ValueError as exc:
-            raise ValueError(f'{field.upper()} phải là số nguyên.') from exc
+        except ValueError as error:
+            raise ValueError(f'{field.upper()} phải là số nguyên.') from error
         if not minimum <= value <= maximum:
             raise ValueError(f'{field.upper()} phải từ {minimum} đến {maximum}.')
         order_settings[field] = value
@@ -215,7 +224,7 @@ def load_config() -> Config:
     return Config(
         bot_token=token,
         admin_ids=admins,
-        db_path=str(db_path),
+        database_path=str(database_path),
         shop_name=os.getenv('SHOP_NAME', 'Social Account Store')[:80],
         support_username=os.getenv('SUPPORT_USERNAME', '').strip().lstrip('@'),
         bank_name=bank[0],
@@ -225,7 +234,7 @@ def load_config() -> Config:
         warranty_text=os.getenv('WARRANTY_TEXT', Config.warranty_text)[:1500],
         manual_topups_enabled=manual_topups_enabled,
         api_enabled=api_enabled,
-        app_env=app_env,
+        application_environment=application_environment,
         api_host=api_host,
         api_port=api_port,
         api_base_url=api_base_url,
