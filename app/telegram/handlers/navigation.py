@@ -111,6 +111,9 @@ class NavigationHandlers(HandlerGroup):
         )
 
     async def fallback(self, message: Message):
+        if (message.text or '').lstrip().startswith('/'):
+            await send_page(message, tr('Lệnh không tồn tại.'), reply_markup=main_menu())
+            return
         await send_page(
             message,
             translate('Chọn chức năng trong menu hoặc /cancel để hủy nhập liệu.'),
