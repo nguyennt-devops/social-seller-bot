@@ -108,4 +108,21 @@ export interface Overview {
   };
 }
 export type View =
-  "overview" | "products" | "inventory" | "transactions" | "settings";
+  | "overview"
+  | "products"
+  | "inventory"
+  | "transactions"
+  | "announcements"
+  | "settings";
+
+export interface Announcement {
+  id: number;
+  text: string;
+  has_image: boolean | number;
+  created_by: number;
+  created_at: number;
+  total: number;
+  sent: number;
+  skipped: number;
+  pending: number;
+}

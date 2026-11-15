@@ -18,6 +18,8 @@ test("path routes support direct entry, refresh, history and legacy bookmarks", 
         json: { verified: true, role: "admin", admin_id: 999 },
       });
     if (path === "/products") return route.fulfill({ json: { items: [] } });
+    if (path === "/announcements")
+      return route.fulfill({ json: { items: [], audience: 0 } });
     if (path === "/transactions")
       return route.fulfill({ json: transactionResponse([], url) });
     if (path === "/overview")
@@ -46,6 +48,7 @@ test("path routes support direct entry, refresh, history and legacy bookmarks", 
     ["products", "Sản phẩm"],
     ["inventory", "Kho tài nguyên"],
     ["transactions", "Giao dịch"],
+    ["announcements", "Thông báo"],
     ["settings", "Cấu hình"],
   ] as const;
   for (const [view, label] of views) {

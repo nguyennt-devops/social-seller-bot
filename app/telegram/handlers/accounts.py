@@ -9,6 +9,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from app.api.guide import telegram_guide
 from app.errors import ShopError
 from app.i18n import translate
+from app.storage.restocks import subscribe_customer
 from app.telegram.context import HandlerGroup
 from app.telegram.pages import send_page
 from app.telegram.ui import back_menu, keyboard, main_menu, money, present, support_footer, user_of
@@ -71,6 +72,7 @@ class AccountHandlers(HandlerGroup):
 
     async def home(self, event, state: FSMContext):
         await state.clear()
+        await subscribe_customer(self.database, user_of(event).id)
         await self.database.get_or_create_api_key(user_of(event).id)
         text = translate(
             '👋 <b>Chào {p0}!</b>\n\nChào mừng bạn đến với <b>{p1}</b>.\n\n',

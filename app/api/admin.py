@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -21,6 +22,7 @@ from app.api.admin_schemas import (
     ProductChanges,
     TopupDecision,
 )
+from app.api.announcements import register_announcement_routes
 from app.api_keys import hash_api_key, valid_api_key
 from app.config import Config
 from app.errors import ShopError
@@ -94,6 +96,7 @@ def create_admin_router(
     @router.get('/admin/inventory')
     @router.get('/admin/transactions')
     @router.get('/admin/settings')
+    @router.get('/admin/announcements')
     async def index():
         if not (ASSETS / 'index.html').is_file():
             raise ShopError(
@@ -268,9 +271,31 @@ def create_admin_router(
                 raise ShopError('File TXT tối đa 2 MB.', 'file_too_large', 413)
         rows = parse_inventory(bytes(content), product_format)
         added, skipped = await database.add_inventory(
-            product_id, rows, expected_format=product_format
+            product_id,
+            rows,
+            expected_format=product_format,
+            announce_restock=not configuration.demo_mode,
         )
         return {'added': added, 'skipped': skipped}
+
+    @router.get('/api/admin/products/{product_id}/inventory')
+    async def export_inventory(product_id: int, admin_id: int = Depends(authenticate)):
+        product, body = await database.unsold_accounts(product_id)
+        ascii_name = f'kho-{product_id}.txt'
+        utf8_name = quote(f'{product["name"]}-chua-ban.txt', safe='')
+        return Response(
+            content=body,
+            media_type='text/plain; charset=utf-8',
+            headers={
+                'Content-Disposition': (
+                    f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
+                )
+            },
+        )
+
+    @router.delete('/api/admin/products/{product_id}/inventory')
+    async def clear_inventory(product_id: int, admin_id: int = Depends(authenticate)):
+        return {'deleted': await database.clear_unsold_accounts(product_id)}
 
     @router.get('/api/admin/topups')
     async def topups(
@@ -306,7 +331,7 @@ def create_admin_router(
         status: Literal['all', 'success', 'review', 'expired', 'pending', 'closed'] = 'all',
         query: str = Query(default='', max_length=100, alias='q'),
         offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=20, ge=1, le=100),
+        limit: int = Query(default=20, ge=1, le=200),
         admin_id: int = Depends(authenticate),
     ):
         return await transactions(database, status=status, query=query, offset=offset, limit=limit)
@@ -349,4 +374,5 @@ def create_admin_router(
             background.add_task(notify, row, True)
         return {'id': issue_id, 'resolution': body.action}
 
+    register_announcement_routes(router, database, configuration, authenticate)
     return router

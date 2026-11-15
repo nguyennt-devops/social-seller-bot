@@ -122,7 +122,8 @@
     background: #f5f9f6;
     color: var(--green);
   }
-  .row-actions .delete-product-button {
+  .row-actions .delete-product-button,
+  .row-actions .delete-stock-button {
     background: var(--red-pale);
     color: var(--red);
     border-color: #efd2d0;
@@ -197,7 +198,7 @@
     z-index: 20;
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 2px;
     padding: 5px max(5px, env(safe-area-inset-right))
       calc(5px + env(safe-area-inset-bottom))

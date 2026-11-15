@@ -16,6 +16,8 @@ app/
     application.py             Tạo FastAPI, xử lý lỗi và header chung
     admin.py                   Xác thực phiên và các route quản trị
     admin_schemas.py           Kiểm tra dữ liệu đầu vào quản trị
+    announcements.py           API soạn và theo dõi thông báo toàn bộ khách
+    announcement_images.py     Kiểm tra, chuẩn hóa ảnh thông báo
     schemas.py                 Kiểu dữ liệu trả về
     public.py                  Sáu API mua hàng dùng GET
     webhooks.py                Nhận và xác thực webhook Pay2S
@@ -50,6 +52,8 @@ app/
     reconciliation.py          Đối soát giao dịch và ghi nhận quyết định quản trị
     transactions.py            Tổng hợp sổ giao dịch và tìm kiếm
     usdt.py                    Ghi nhận giao dịch USDT trong transaction
+    restocks.py                Lưu hàng đợi thông báo nhập kho và danh sách nhận
+    announcements.py           Lưu nội dung, ảnh và tiến độ gửi từng phần thông báo
 tests/                         Kiểm thử với database tạm và Telegram giả lập
 examples/                      File nhập kho mẫu
 ```
@@ -60,6 +64,16 @@ Các handler chỉ nhận yêu cầu, xác thực và gọi nghiệp vụ. Đặ
 `storage/overview.py`, quy tắc chọn cấu hình thanh toán trong `storage/settings.py`,
 và schema đầu vào quản trị trong `api/admin_schemas.py`. `Database` tiếp tục giữ ranh giới
 transaction của ví, kho và đơn hàng; khởi tạo bằng `await database.initialize()`.
+
+`telegram/restocks.py` gửi hàng đợi nhập kho sau commit. Chỉ luồng upload của admin
+bật `announce_restock`; seeding và nhập kho nội bộ giữ mặc định tắt. Không gọi Telegram
+bên trong transaction nhập kho. Đăng ký khách nhận tin khi họ nhắn tin riêng với bot;
+kiểm thử thông báo bằng bot giả, không phát tin tới khách thật.
+
+Worker này luân phiên xử lý thông báo nhập kho và các phần tin do
+`telegram/announcements.py` tạo. Khi dừng, worker hoàn tất lần gửi đang chạy và
+ghi tiến độ trước khi đóng kết nối. Trang soạn nằm trong `web/src/announcements/`;
+gửi lại cùng bản soạn phải giữ `request_id` để server chống tạo trùng.
 
 Frontend chia thành `components/` (đăng nhập, modal, sản phẩm), `dashboard/` và
 `settings/`. `navigation.ts` quản lý đường dẫn; `api.ts` quản lý HTTP và xác thực;

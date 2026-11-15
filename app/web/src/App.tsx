@@ -5,6 +5,7 @@ import {
   InformationNotice,
 } from "./dashboard/OverviewWidgets";
 import SettingsView from "./settings/SettingsView";
+import Announcements from "./announcements/Announcements";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -24,7 +25,13 @@ import ServerStatus from "./ServerStatus";
 
 import RevenueChart from "./RevenueChart";
 import Transactions, { TransactionDialog } from "./Transactions";
-import { ApiError, request, verifyAdmin, restoreAdminSession } from "./api";
+import {
+  ApiError,
+  downloadAdminFile,
+  request,
+  restoreAdminSession,
+  verifyAdmin,
+} from "./api";
 import {
   getErrorMessage,
   formatMoney,
@@ -34,10 +41,11 @@ import {
 import { Login } from "./components/authentication";
 import { CreateButton, Empty, Skeleton } from "./components/common";
 import {
+  ClearStockForm,
+  DeleteProductForm,
   ImportForm,
   ProductForm,
   ProductTable,
-  DeleteProductForm,
 } from "./components/products";
 import type {
   Overview,
@@ -52,6 +60,7 @@ import type {
 type ModalState =
   | { type: "product"; product?: Product }
   | { type: "delete-product"; product: Product }
+  | { type: "clear-stock"; product: Product }
   | { type: "import"; product?: Product; products: Product[] }
   | { type: "transaction"; transaction: Transaction };
 type DashboardSnapshot = {
@@ -60,6 +69,7 @@ type DashboardSnapshot = {
   transactions: TransactionsData;
   transactionKey: string;
   transactionOffset: number;
+  transactionPageSize: number;
 };
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false),
@@ -73,6 +83,7 @@ export default function App() {
   const [version, setVersion] = useState(0),
     [updated, setUpdated] = useState<Date>();
   const [transactionOffset, setTransactionOffset] = useState(0);
+  const [transactionPageSize, setTransactionPageSize] = useState(20);
   const [revenuePeriod, setRevenuePeriod] = useState<RevenuePeriod>("7days");
   const [transactionStatus, setTransactionStatus] =
     useState<TransactionStatus>("all");
@@ -82,6 +93,7 @@ export default function App() {
     transactionStatus,
     appliedQuery,
     transactionOffset,
+    transactionPageSize,
   ]);
   const foregroundVersion = useRef<number>(-1);
   const [modal, setModal] = useState<ModalState>(),
@@ -135,6 +147,7 @@ export default function App() {
     setModal(undefined);
     setError("");
     setTransactionOffset(0);
+    setTransactionPageSize(20);
     setRevenuePeriod("7days");
     setTransactionStatus("all");
     setTransactionQuery("");
@@ -216,7 +229,7 @@ export default function App() {
           api<Overview>(`/overview?period=${revenuePeriod}`, options),
           api<{ items: Product[] }>("/products", options),
           api<TransactionsData>(
-            `/transactions?offset=${transactionOffset}&status=${transactionStatus}&q=${encodeURIComponent(appliedQuery)}`,
+            `/transactions?offset=${transactionOffset}&limit=${transactionPageSize}&status=${transactionStatus}&q=${encodeURIComponent(appliedQuery)}`,
             options,
           ),
         ]);
@@ -224,7 +237,11 @@ export default function App() {
         // Another admin can resolve the last exceptions on this page.
         if (transactionOffset > 0 && !transactions.items.length) {
           setTransactionOffset(
-            Math.max(0, Math.floor((transactions.total - 1) / 20) * 20),
+            Math.max(
+              0,
+              Math.floor((transactions.total - 1) / transactionPageSize) *
+                transactionPageSize,
+            ),
           );
           return;
         }
@@ -234,6 +251,7 @@ export default function App() {
           transactions,
           transactionKey,
           transactionOffset,
+          transactionPageSize,
         });
         setUpdated(new Date());
         setError("");
@@ -298,6 +316,7 @@ export default function App() {
     version,
     revenuePeriod,
     transactionOffset,
+    transactionPageSize,
     transactionStatus,
     appliedQuery,
     transactionKey,
@@ -326,8 +345,26 @@ export default function App() {
   const edit = (product: Product) => setModal({ type: "product", product });
   const remove = (product: Product) =>
     setModal({ type: "delete-product", product });
+  const clearStock = (product: Product) =>
+    setModal({ type: "clear-stock", product });
   const upload = (product?: Product) =>
     setModal({ type: "import", product, products: data?.products ?? [] });
+  async function downloadStock(product: Product) {
+    try {
+      await downloadAdminFile(
+        `/products/${product.id}/inventory`,
+        `kho-${product.id}.txt`,
+      );
+      success(`Đã tải ${formatNumber(product.stock)} tài khoản chưa bán.`);
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403].includes(error.status)) {
+        clearSession();
+        setToast("Phiên quản trị đã kết thúc. Vui lòng đăng nhập lại.");
+        return;
+      }
+      setError(getErrorMessage(error));
+    }
+  }
   async function saveProduct(body: object, id?: number) {
     await api(id ? `/products/${id}` : "/products", {
       method: id ? "PATCH" : "POST",
@@ -655,6 +692,8 @@ export default function App() {
                             products={products.slice(0, 5)}
                             edit={edit}
                             upload={upload}
+                            download={downloadStock}
+                            clearStock={clearStock}
                             remove={remove}
                           />
                         ) : (
@@ -763,6 +802,8 @@ export default function App() {
                             showStockUnit={view !== "products"}
                             edit={edit}
                             upload={upload}
+                            download={downloadStock}
+                            clearStock={clearStock}
                             remove={remove}
                           />
                         ) : (
@@ -797,6 +838,11 @@ export default function App() {
                       status={transactionStatus}
                       query={transactionQuery}
                       offset={data.transactionOffset}
+                      pageSize={data.transactionPageSize}
+                      changePageSize={(pageSize) => {
+                        setTransactionPageSize(pageSize);
+                        setTransactionOffset(0);
+                      }}
                       changeStatus={(status) => {
                         setTransactionStatus(status);
                         setTransactionOffset(0);
@@ -806,6 +852,13 @@ export default function App() {
                       open={(transaction) =>
                         setModal({ type: "transaction", transaction })
                       }
+                    />
+                  )}
+                  {view === "announcements" && (
+                    <Announcements
+                      api={api}
+                      demoMode={!!data.overview.demo_mode}
+                      refreshVersion={version}
                     />
                   )}
                   {view === "settings" && (
@@ -871,6 +924,21 @@ export default function App() {
                 },
             );
             success("Đã xóa sản phẩm.");
+          }}
+        />
+      )}
+      {modal?.type === "clear-stock" && (
+        <ClearStockForm
+          product={modal.product}
+          close={() => setModal(undefined)}
+          clear={async () => {
+            const result = await api<{ deleted: number }>(
+              `/products/${modal.product.id}/inventory`,
+              { method: "DELETE" },
+            );
+            success(
+              `Đã xóa ${formatNumber(result.deleted)} tài khoản chưa bán.`,
+            );
           }}
         />
       )}

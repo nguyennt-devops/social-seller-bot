@@ -71,6 +71,10 @@ async function mockStore(page: Page) {
       });
     }
     if (path === "/products/1/inventory") {
+      if (route.request().method() !== "POST")
+        throw new Error(
+          `Unexpected request: ${path} ${route.request().method()}`,
+        );
       state.importFormat = route.request().headers()["x-product-format"];
       return route.fulfill({
         status: 409,

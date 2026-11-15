@@ -1,4 +1,6 @@
 {
+  "📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n📦 Tồn kho hiện tại: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>": "📦 <b>{p0}</b>\n➕ Added: <b>{p1}</b>\n📦 Current stock: <b>{p2}</b>\n💵 Price: <b>{p3} VND</b>",
+  "🛒 Mua ngay": "🛒 Buy now",
   "<b>Ngân Hàng:</b> <b>{p0}</b>\n<b>STK:</b> <code>{p1}</code>\n<b>Chủ tài khoản:</b> <b>{p2}</b>\n": "<b>Bank:</b> <b>{p0}</b>\n<b>Account:</b> <code>{p1}</code>\n<b>Account holder:</b> <b>{p2}</b>\n",
   "🛒 <b>{p0}</b>\n━━━━━━━━━━━━━━━━━━\n💰 Đơn giá: <b>{p1}</b> / tài khoản\n📦 Tồn kho: <b>{p2}</b> tài khoản\n👛 Số dư ví: <b>{p3}</b>\n\n✍️ <b>Nhập số lượng muốn mua (1–{p4})</b>\nGửi một số vào ô chat bên dưới, ví dụ: <code>{p5}</code>.\n\nBạn sẽ được xem tổng tiền và xác nhận trước khi thanh toán.\nDùng /cancel để hủy.": "🛒 <b>{p0}</b>\n━━━━━━━━━━━━━━━━━━\n💰 Unit price: <b>{p1}</b> / account\n📦 In stock: <b>{p2}</b> accounts\n👛 Wallet balance: <b>{p3}</b>\n\n✍️ <b>Enter the quantity to buy (1–{p4})</b>\nSend a number in the chat below, for example: <code>{p5}</code>.\n\nYou will review the total and confirm before paying.\nUse /cancel to cancel.",
   "Dùng: /addproduct Tên|Mô tả|Giá_VND|ProductType": "Usage: /addproduct Name|Description|Price_VND|ProductType",

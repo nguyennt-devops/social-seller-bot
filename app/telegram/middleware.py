@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from app.errors import ShopError
 from app.i18n import current_language, translate, translate_error
+from app.storage.restocks import subscribe_customer
 from app.telegram.callbacks import answer_callback
 from app.telegram.commands import sync_chat_commands
 from app.telegram.context import BotContext
@@ -57,6 +58,7 @@ class PrivateShopMiddleware(BaseMiddleware):
         pages_token = None
         try:
             await self.database.ensure_user(user.id, user.username, user.full_name)
+            await subscribe_customer(self.database, user.id)
             account = await self.database.user(user.id)
             token = current_language.set(account['language'])
             pages_token = current_pages.set(PageSession(data['bot'], self.database, event))

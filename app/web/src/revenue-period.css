@@ -29,9 +29,13 @@
     background 0.15s,
     box-shadow 0.15s;
 }
-.revenue-period-trigger:hover {
+.revenue-period-trigger:hover:not(:disabled) {
   background: #f6faf7;
   border-color: #b9cfc2;
+}
+.revenue-period-trigger:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 .revenue-period-trigger[aria-expanded="true"] {
   border-color: #a5c6b2;

@@ -173,11 +173,27 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
       products = products.filter((product) => product.id !== 4);
       return route.fulfill({ status: 204 });
     }
-    if (path.endsWith("/inventory")) {
+    if (path.endsWith("/inventory") && request.method() === "POST") {
       expect(request.headers()["x-product-format"]).toBe("Email|Password");
       expect(request.postData()).toContain("mail@example.com|secret");
       products[0].stock += 1;
       return route.fulfill({ json: { added: 1, skipped: 0 } });
+    }
+    if (path.endsWith("/inventory") && request.method() === "GET") {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/plain; charset=utf-8",
+        headers: {
+          "content-disposition":
+            "attachment; filename=\"kho-1.txt\"; filename*=UTF-8''Hotmail%20%C2%B7%20Full%20access-chua-ban.txt",
+        },
+        body: "mail@example.com|secret\n",
+      });
+    }
+    if (path.endsWith("/inventory") && request.method() === "DELETE") {
+      const deleted = products[0].stock;
+      products[0].stock = 0;
+      return route.fulfill({ json: { deleted } });
     }
     if (path === "/payment-issues/1/target") {
       expect(url.searchParams.get("reference")).toBe("NAP12345");
@@ -349,6 +365,33 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
   await expect(page.locator('.toast[role="status"]')).toContainText(
     "Đã nhập 1 tài khoản",
   );
+  const downloaded = page.waitForEvent("download");
+  await page
+    .getByRole("button", {
+      name: "Tải kho Hotmail · Full access",
+      exact: true,
+    })
+    .click();
+  expect((await downloaded).suggestedFilename()).toMatch(/chua-ban\.txt$/);
+  await expect(page.locator('.toast[role="status"]')).toContainText("Đã tải");
+  await page
+    .getByRole("button", {
+      name: "Xóa kho Hotmail · Full access",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText("tài khoản chưa bán");
+  await page
+    .getByRole("button", { name: "Xác nhận xóa kho", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator('.toast[role="status"]')).toContainText("Đã xóa");
+  await expect(
+    page.getByRole("button", {
+      name: "Tải kho Hotmail · Full access",
+      exact: true,
+    }),
+  ).toBeDisabled();
   await expect(
     page.getByRole("link", { name: "Nạp tiền", exact: true }),
   ).toHaveCount(0);

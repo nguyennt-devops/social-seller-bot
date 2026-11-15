@@ -98,7 +98,7 @@ async function openExceptions(page: Page) {
   await expect(
     page.getByRole("heading", { name: "Giao dịch", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("navigation").getByRole("link")).toHaveCount(5);
+  await expect(page.getByRole("navigation").getByRole("link")).toHaveCount(6);
   await page.getByRole("button", { name: /^Cần đối soát/ }).click();
   await page
     .getByRole("button", { name: "Đối soát PAY2S-ERROR-1", exact: true })

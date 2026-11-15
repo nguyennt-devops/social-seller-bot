@@ -64,9 +64,11 @@ export default function Transactions({
   status,
   query,
   offset,
+  pageSize,
   changeStatus,
   changeQuery,
   changeOffset,
+  changePageSize,
   open,
 }: {
   data: TransactionsData;
@@ -75,9 +77,11 @@ export default function Transactions({
   status: TransactionStatus;
   query: string;
   offset: number;
+  pageSize: number;
   changeStatus: (status: TransactionStatus) => void;
   changeQuery: (query: string) => void;
   changeOffset: (offset: number) => void;
+  changePageSize: (pageSize: number) => void;
   open: (transaction: Transaction) => void;
 }) {
   const metrics = [
@@ -292,7 +296,8 @@ export default function Transactions({
         )}
         <Pager
           offset={offset}
-          count={data.items.length}
+          pageSize={pageSize}
+          changePageSize={changePageSize}
           total={data.total}
           more={data.has_more}
           busy={busy || !ready}

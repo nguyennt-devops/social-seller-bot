@@ -1,0 +1,165 @@
+"""Transactional restock announcements and leased delivery of their recipient snapshots."""
+
+from __future__ import annotations
+
+import secrets
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import aiosqlite
+
+if TYPE_CHECKING:
+    from app.storage.database import Database
+
+RESTOCK_NOTIFICATION_THRESHOLD = 1000
+DELIVERY_LEASE_SECONDS = 120
+
+
+async def initialize_restock_schema(connection: aiosqlite.Connection) -> None:
+    await connection.execute("""CREATE TABLE IF NOT EXISTS telegram_customers (
+        user_id INTEGER PRIMARY KEY REFERENCES users(user_id),
+        started_at INTEGER NOT NULL
+    )""")
+    # Anyone already in users has talked to the bot; keep the recipient list in sync
+    # so announcements are not empty after the table is created on an existing shop.
+    await connection.execute("""INSERT OR IGNORE INTO telegram_customers(user_id, started_at)
+        SELECT user_id, created_at FROM users WHERE user_id > 0""")
+    await connection.execute("""CREATE TABLE IF NOT EXISTS restock_notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        product_name TEXT NOT NULL,
+        added_quantity INTEGER NOT NULL CHECK(added_quantity > 1000),
+        stock_quantity INTEGER NOT NULL,
+        unit_price INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    )""")
+    await connection.execute("""CREATE TABLE IF NOT EXISTS restock_deliveries (
+        notification_id INTEGER NOT NULL REFERENCES restock_notifications(id),
+        user_id INTEGER NOT NULL REFERENCES users(user_id),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent','skipped')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        available_at REAL NOT NULL DEFAULT 0,
+        claimed_until REAL NOT NULL DEFAULT 0,
+        lease_token TEXT,
+        PRIMARY KEY(notification_id, user_id)
+    )""")
+    await connection.execute("""CREATE INDEX IF NOT EXISTS idx_restock_pending
+        ON restock_deliveries(available_at, claimed_until) WHERE status='pending'""")
+
+
+async def subscribe_customer(database: Database, user_id: int) -> None:
+    async with database.connect() as connection:
+        await connection.execute(
+            'INSERT OR IGNORE INTO telegram_customers(user_id, started_at) VALUES(?,?)',
+            (user_id, int(time.time())),
+        )
+        await connection.commit()
+
+
+async def enqueue_restock(
+    connection: aiosqlite.Connection, product: aiosqlite.Row, added_quantity: int
+) -> None:
+    if added_quantity <= RESTOCK_NOTIFICATION_THRESHOLD:
+        return
+    stock = await (
+        await connection.execute(
+            'SELECT COUNT(*) FROM inventory WHERE product_id=? AND order_id IS NULL',
+            (product['id'],),
+        )
+    ).fetchone()
+    cursor = await connection.execute(
+        """INSERT INTO restock_notifications(
+            product_id, product_name, added_quantity, stock_quantity, unit_price, created_at
+        ) VALUES(?,?,?,?,?,?)""",
+        (
+            product['id'],
+            product['name'],
+            added_quantity,
+            stock[0],
+            product['price'],
+            int(time.time()),
+        ),
+    )
+    await connection.execute(
+        """INSERT INTO restock_deliveries(notification_id, user_id)
+        SELECT ?, user_id FROM telegram_customers WHERE user_id > 0""",
+        (cursor.lastrowid,),
+    )
+
+
+@dataclass(frozen=True)
+class RestockDelivery:
+    notification_id: int
+    user_id: int
+    product_id: int
+    product_name: str
+    added_quantity: int
+    stock_quantity: int
+    unit_price: int
+    language: str
+    attempts: int
+    lease_token: str
+
+
+async def claim_delivery(database: Database, now: float | None = None) -> RestockDelivery | None:
+    timestamp = time.time() if now is None else now
+    async with database.connect() as connection:
+        await connection.execute('BEGIN IMMEDIATE')
+        delivery = await (
+            await connection.execute(
+                """SELECT notification.*, delivery.user_id, delivery.attempts, customer.language
+                FROM restock_deliveries delivery
+                JOIN restock_notifications notification ON notification.id=delivery.notification_id
+                JOIN users customer ON customer.user_id=delivery.user_id
+                WHERE delivery.status='pending' AND delivery.available_at<=?
+                    AND delivery.claimed_until<=?
+                ORDER BY delivery.notification_id, delivery.user_id LIMIT 1""",
+                (timestamp, timestamp),
+            )
+        ).fetchone()
+        if delivery is None:
+            return None
+        lease_token = secrets.token_hex(16)
+        await connection.execute(
+            """UPDATE restock_deliveries SET attempts=attempts+1, claimed_until=?, lease_token=?
+            WHERE notification_id=? AND user_id=?""",
+            (timestamp + DELIVERY_LEASE_SECONDS, lease_token, delivery['id'], delivery['user_id']),
+        )
+        await connection.commit()
+        return RestockDelivery(
+            notification_id=delivery['id'],
+            user_id=delivery['user_id'],
+            product_id=delivery['product_id'],
+            product_name=delivery['product_name'],
+            added_quantity=delivery['added_quantity'],
+            stock_quantity=delivery['stock_quantity'],
+            unit_price=delivery['unit_price'],
+            language=delivery['language'],
+            attempts=delivery['attempts'] + 1,
+            lease_token=lease_token,
+        )
+
+
+async def finish_delivery(
+    database: Database,
+    delivery: RestockDelivery,
+    *,
+    skipped: bool = False,
+    retry_at: float | None = None,
+) -> None:
+    status = 'pending' if retry_at is not None else ('skipped' if skipped else 'sent')
+    async with database.connect() as connection:
+        await connection.execute(
+            """UPDATE restock_deliveries
+            SET status=?, available_at=?, claimed_until=0, lease_token=NULL
+            WHERE notification_id=? AND user_id=? AND lease_token=?""",
+            (
+                status,
+                retry_at or 0,
+                delivery.notification_id,
+                delivery.user_id,
+                delivery.lease_token,
+            ),
+        )
+        await connection.commit()

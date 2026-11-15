@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
+from aiogram import Bot
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from app.api.webhooks import TopupNotifier, create_webhook_router
 from app.config import Config
 from app.errors import ShopError
 from app.storage.database import Database
+from app.telegram.restocks import RestockNotifier
 
 
 def create_app(
@@ -24,6 +26,7 @@ def create_app(
     database: Database | None = None,
     notify_topup: TopupNotifier | None = None,
     notify_topup_decision: DecisionNotifier | None = None,
+    telegram_bot: Bot | None = None,
 ) -> FastAPI:
     if database is None:
         database = Database(configuration.database_path)
@@ -31,7 +34,20 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await database.initialize()
-        yield
+        if configuration.demo_mode:
+            yield
+            return
+        notification_bot = (
+            telegram_bot if telegram_bot is not None else Bot(configuration.bot_token)
+        )
+        restock_notifier = RestockNotifier(database, configuration.admin_ids)
+        try:
+            await restock_notifier.start(notification_bot)
+            yield
+        finally:
+            await restock_notifier.stop()
+            if telegram_bot is None:
+                await notification_bot.session.close()
 
     app = FastAPI(
         title=configuration.shop_name + ' — Hướng dẫn API',

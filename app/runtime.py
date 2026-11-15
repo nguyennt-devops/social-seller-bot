@@ -16,6 +16,7 @@ from app.i18n import translate, using_language
 from app.payments.usdt_bep20 import UsdtBep20Watcher
 from app.storage.database import Database
 from app.telegram.commands import setup_commands
+from app.telegram.restocks import RestockNotifier
 from app.telegram.shop import Shop
 from app.telegram.ui import money
 
@@ -47,10 +48,14 @@ async def start_services(bot: Bot, shop: Shop):
     )
 
     if not shop.configuration.api_enabled:
-        await usdt_watcher.start()
+        restock_notifier = RestockNotifier(shop.database, shop.configuration.admin_ids)
         try:
+            await usdt_watcher.start()
+            if not shop.configuration.demo_mode:
+                await restock_notifier.start(bot)
             await dispatcher.start_polling(bot, close_bot_session=False)
         finally:
+            await restock_notifier.stop()
             await usdt_watcher.stop()
         return
 
@@ -73,6 +78,7 @@ async def start_services(bot: Bot, shop: Shop):
                 shop.database,
                 notify_topup=notify_topup,
                 notify_topup_decision=notify_topup_decision,
+                telegram_bot=bot,
             ),
             host=shop.configuration.api_bind_host,
             port=shop.configuration.api_bind_port,

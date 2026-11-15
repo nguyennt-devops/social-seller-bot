@@ -59,6 +59,8 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                     'product_type': 'default',
                 },
             ),
+            ('GET', f'/products/{self.product_id}/inventory', None),
+            ('DELETE', f'/products/{self.product_id}/inventory', None),
             ('POST', '/topups/1/decision', {'approve': True}),
             (
                 'PATCH',
@@ -264,6 +266,122 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         response = await self.upload(b'a@example.com|secret')
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['error']['code'], 'format_changed')
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
+
+    async def test_unsold_inventory_can_be_exported_and_cleared_without_touching_sold_rows(self):
+        empty = await self.client.get(
+            f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+        )
+        self.assertEqual(empty.status_code, 422)
+        self.assertEqual(empty.json()['error']['code'], 'empty_stock')
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+                )
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            (
+                await self.client.get('/api/admin/products/999/inventory', headers=self.auth)
+            ).status_code,
+            404,
+        )
+        await self.upload(
+            b'sold@example.com|sold-secret\nkeep@example.com|keep-secret\nalso@example.com|also-secret'
+        )
+        topup = await self.database.create_topup(1, 100000)
+        await self.database.process_topup(topup['id'], 999, True)
+        quote = await self.database.create_quote(1, self.product_id, 1)
+        order = await self.database.checkout(1, quote['token'])
+        response = await self.client.get(
+            f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('text/plain', response.headers['content-type'])
+        self.assertIn('attachment', response.headers['content-disposition'])
+        self.assertIn(
+            f'kho-{self.product_id}.txt', response.headers['content-disposition']
+        )
+        self.assertIn('chua-ban.txt', response.headers['content-disposition'])
+        self.assertEqual(
+            response.content, b'keep@example.com|keep-secret\nalso@example.com|also-secret\n'
+        )
+        self.assertNotIn(b'sold-secret', response.content)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 2)
+        deleted = await self.client.delete(
+            f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json(), {'deleted': 2})
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
+        async with self.database.connect() as connection:
+            remaining = await (
+                await connection.execute(
+                    'SELECT email, order_id FROM inventory WHERE product_id=?', (self.product_id,)
+                )
+            ).fetchall()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]['email'], 'sold@example.com')
+        self.assertEqual(remaining[0]['order_id'], order['id'])
+        self.assertEqual(
+            (
+                await self.client.get(
+                    f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+                )
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+                )
+            ).status_code,
+            422,
+        )
+        await self.database.delete_product(self.product_id)
+        self.assertEqual(
+            (
+                await self.client.get(
+                    f'/api/admin/products/{self.product_id}/inventory', headers=self.auth
+                )
+            ).status_code,
+            404,
+        )
+
+    async def test_clear_unsold_inventory_requires_csrf_header_for_cookie_session(self):
+        await self.upload(b'keep@example.com|keep-secret')
+        await self.client.post('/api/admin/auth/verify', headers=self.auth)
+        path = f'/api/admin/products/{self.product_id}/inventory'
+        self.assertEqual((await self.client.get(path)).status_code, 200)
+        self.assertEqual((await self.client.delete(path)).status_code, 403)
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    path,
+                    headers={
+                        'X-Bot-Manager-Request': '1',
+                        'Origin': 'https://different.example',
+                    },
+                )
+            ).status_code,
+            403,
+        )
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 1)
+        self.assertEqual(
+            (
+                await self.client.delete(
+                    path,
+                    headers={
+                        'X-Bot-Manager-Request': '1',
+                        'Origin': 'http://test',
+                    },
+                )
+            ).status_code,
+            200,
+        )
         self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
 
     async def test_delete_preserves_purchased_orders_and_blocks_sales_and_imports(self):

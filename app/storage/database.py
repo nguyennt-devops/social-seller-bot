@@ -27,6 +27,7 @@ from app.inventory.formats import (
     DEFAULT_PRODUCT_FORMAT,
     ProductFormatError,
     normalize_format,
+    render_accounts,
     validate_accounts,
 )
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
@@ -41,6 +42,7 @@ from app.payments.usdt_bep20 import (
 )
 from app.storage.migrations import SchemaMigrations
 from app.storage.reconciliation import OPEN_ISSUE
+from app.storage.restocks import enqueue_restock
 from app.storage.settings import resolve_payment_settings
 from app.storage.usdt import apply_usdt_transfers
 
@@ -347,7 +349,12 @@ class Database:
             await connection.commit()
 
     async def add_inventory(
-        self, product_id: int, rows: list[InventoryAccount], *, expected_format: str | None = None
+        self,
+        product_id: int,
+        rows: list[InventoryAccount],
+        *,
+        expected_format: str | None = None,
+        announce_restock: bool = False,
     ):
         async with self.connect() as connection:
             await connection.execute('BEGIN IMMEDIATE')
@@ -383,8 +390,53 @@ class Database:
                     (product_id, product['product_type'], *account.values()),
                 )
                 added += cursor.rowcount
+            if announce_restock:
+                await enqueue_restock(connection, product, added)
             await connection.commit()
             return added, len(rows) - added
+
+    async def unsold_accounts(self, product_id: int) -> tuple[aiosqlite.Row, bytes]:
+        async with self.connect() as connection:
+            product = await (
+                await connection.execute(
+                    'SELECT * FROM products WHERE id=? AND deleted_at IS NULL', (product_id,)
+                )
+            ).fetchone()
+            if product is None:
+                raise ShopError('Không tìm thấy sản phẩm.', 'product_not_found', 404)
+            rows = await (
+                await connection.execute(
+                    'SELECT * FROM inventory WHERE product_id=? AND order_id IS NULL ORDER BY id',
+                    (product_id,),
+                )
+            ).fetchall()
+            if not rows:
+                raise ShopError('Chưa có tài khoản chưa bán để tải về.', 'empty_stock', 422)
+            try:
+                return product, render_accounts(product['format'], rows)
+            except ProductFormatError as error:
+                raise ShopError(
+                    'Hàng chưa sẵn sàng. Vui lòng liên hệ hỗ trợ.', 'invalid_inventory', 409
+                ) from error
+
+    async def clear_unsold_accounts(self, product_id: int) -> int:
+        async with self.connect() as connection:
+            await connection.execute('BEGIN IMMEDIATE')
+            product = await (
+                await connection.execute(
+                    'SELECT id FROM products WHERE id=? AND deleted_at IS NULL', (product_id,)
+                )
+            ).fetchone()
+            if product is None:
+                raise ShopError('Không tìm thấy sản phẩm.', 'product_not_found', 404)
+            cursor = await connection.execute(
+                'DELETE FROM inventory WHERE product_id=? AND order_id IS NULL', (product_id,)
+            )
+            if not cursor.rowcount:
+                await connection.rollback()
+                raise ShopError('Chưa có tài khoản chưa bán để xóa.', 'empty_stock', 422)
+            await connection.commit()
+            return cursor.rowcount
 
     async def get_settings(self) -> dict[str, str]:
         async with self.connect() as connection:

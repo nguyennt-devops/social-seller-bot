@@ -9,6 +9,8 @@ import aiosqlite
 from app.constants import TOPUP_TTL_SECONDS
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.models import INVENTORY_FIELDS
+from app.storage.announcements import initialize_announcement_schema
+from app.storage.restocks import initialize_restock_schema
 from app.storage.schema import BASE_SCHEMA_SQL, INVENTORY_CREATE_SQL, INVENTORY_INDEX_SQL
 
 if TYPE_CHECKING:
@@ -41,6 +43,8 @@ class SchemaMigrations:
             await self._init_product_types(connection)
             await self._init_order_ids(connection)
             await self.database._init_api_keys(connection)
+            await initialize_restock_schema(connection)
+            await initialize_announcement_schema(connection)
             await connection.commit()
 
     async def _init_topup_methods(self, connection: aiosqlite.Connection):

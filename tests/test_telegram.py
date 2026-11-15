@@ -205,6 +205,18 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             if isinstance(method, (SendMessage, EditMessageText))
         )
 
+    async def _customer_ids(self):
+        async with self.database.connect() as connection:
+            rows = await (
+                await connection.execute('SELECT user_id FROM telegram_customers')
+            ).fetchall()
+        return {row['user_id'] for row in rows}
+
+    async def test_private_commands_register_customers_including_admins(self):
+        await self.message('/balance')
+        await self.message('/start', user_id=999)
+        self.assertEqual(await self._customer_ids(), {1, 999})
+
     async def test_expired_callback_is_skipped_and_next_command_still_works(self):
         self.session.fail_next_callback = (
             'query is too old and response timeout expired or query ID is invalid'
@@ -574,6 +586,34 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row['email'], 'mail@example.com')
         self.assertEqual(row['password'], ' pw ')
         self.assertIsNone(row['recovery_password'])
+
+    async def test_restock_notification_buy_button_opens_quantity_for_its_product(self):
+        from app.telegram.restocks import RestockNotifier
+
+        await self.message('/start')
+        product_id = await self.database.add_product(
+            'Hotmail Trust', '', 120, format='Email|Password'
+        )
+        content = '\n'.join(f'mail{index}@example.com|secret' for index in range(1001)).encode()
+        response = await self.admin_request(
+            'POST',
+            f'/api/admin/products/{product_id}/inventory',
+            content=content,
+            headers={'X-Product-Format': 'Email|Password'},
+        )
+        self.assertEqual(response.status_code, 200)
+        await RestockNotifier(self.database, self.configuration.admin_ids).deliver_next(self.bot)
+        announcement = self.session.messages[-1]
+        self.assertIn('Thêm: <b>1,001</b>', announcement.text)
+        request = next(
+            call for call in reversed(self.session.calls) if isinstance(call, SendMessage)
+        )
+        callback_data = request.reply_markup.inline_keyboard[0][0].callback_data
+        self.assertEqual(callback_data, f'quantity:{product_id}')
+        await self.callback(callback_data, source=announcement)
+        state = self.dp.fsm.get_context(bot=self.bot, chat_id=1, user_id=1)
+        self.assertEqual(await state.get_state(), ShopStates.quantity.state)
+        self.assertIn('Hotmail Trust', self.last_text())
 
     async def test_telegram_attachments_cannot_import_stock(self):
         product_id = await self.database.add_product('Mail', '', 150, format='Email|Password')

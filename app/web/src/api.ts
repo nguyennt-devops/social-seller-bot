@@ -82,3 +82,59 @@ export async function request<ResponseBody>(
     );
   return body as ResponseBody;
 }
+
+function attachmentFilename(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const encoded = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim());
+    } catch {
+      return fallback;
+    }
+  }
+  const quoted = header.match(/filename="([^"]+)"/i);
+  if (quoted) return quoted[1];
+  const plain = header.match(/filename=([^;]+)/i);
+  return plain ? plain[1].trim() : fallback;
+}
+
+export async function downloadAdminFile(
+  path: string,
+  fallback: string,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/admin${path}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "X-Bot-Manager-Request": "1" },
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    throw new Error(
+      "Chưa kết nối được với máy chủ. Vui lòng kiểm tra kết nối và thử lại.",
+    );
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(
+      body?.error?.message ?? "Thao tác chưa thành công. Vui lòng thử lại.",
+      response.status,
+    );
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = attachmentFilename(
+    response.headers.get("content-disposition"),
+    fallback,
+  );
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}

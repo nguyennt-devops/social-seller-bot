@@ -66,7 +66,13 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
             ).status_code,
             403,
         )
-        for params in ({'status': 'invalid'}, {'offset': -1}, {'limit': 101}, {'q': 'x' * 101}):
+        for params in (
+            {'status': 'invalid'},
+            {'offset': -1},
+            {'limit': 0},
+            {'limit': 201},
+            {'q': 'x' * 101},
+        ):
             self.assertEqual(
                 (
                     await self.client.get(
@@ -174,6 +180,28 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get(q="' OR 1=1 --"))['total'], 0)
         self.assertEqual((await self.get(q='%'))['total'], 0)
         self.assertEqual((await self.get(q=first['items'][0]['reference']))['total'], 1)
+
+    async def test_selected_page_sizes_return_complete_non_overlapping_pages(self):
+        async with self.database.connect() as connection:
+            await connection.executemany(
+                """INSERT INTO topups(reference, user_id, amount, status, created_at, expires_at)
+                VALUES(?, 1, 10000, 'expired', ?, ?)""",
+                [(f'NAP{index:06d}', 1000 + index, 1300 + index) for index in range(205)],
+            )
+            await connection.commit()
+        for page_size in (20, 50, 100, 200):
+            with self.subTest(page_size=page_size):
+                first_page = await self.get(limit=page_size)
+                second_page = await self.get(limit=page_size, offset=page_size)
+                self.assertEqual(first_page['total'], 205)
+                self.assertEqual(len(first_page['items']), page_size)
+                self.assertTrue(first_page['has_more'])
+                self.assertEqual(len(second_page['items']), min(page_size, 205 - page_size))
+                self.assertEqual(second_page['has_more'], page_size * 2 < 205)
+                self.assertFalse(
+                    {item['id'] for item in first_page['items']}
+                    & {item['id'] for item in second_page['items']}
+                )
 
     async def test_dismissed_receipt_and_webhook_retries_do_not_create_duplicate_entries(self):
         topup = await self.database.create_topup(1, 20000)

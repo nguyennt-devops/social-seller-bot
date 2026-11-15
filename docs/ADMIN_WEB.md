@@ -1,5 +1,56 @@
 # Trang quản trị web
 
+## Trang gửi thông báo
+
+Mở **Thông báo** tại `/admin/announcements` để soạn và gửi đến toàn bộ khách đã
+tương tác với bot; admin được loại khỏi danh sách nhận. Trang hiển thị số khách nhận,
+ô nhập nội dung, ảnh đính kèm, bản xem trước kiểu Telegram và 20 lượt gửi gần nhất.
+Kết quả tự cập nhật với số đã gửi, đang chờ và không gửi được.
+
+- Có thể gửi riêng văn bản, riêng ảnh hoặc cả hai. Nội dung là văn bản thuần,
+  giữ xuống dòng; các ký hiệu HTML không được thực thi hay dùng để định dạng.
+- Nội dung tối đa 12.000 ký tự; ảnh JPG/PNG/WebP tối đa 8 MB, 20 triệu điểm ảnh.
+  Server kiểm tra ảnh thật, sửa hướng ảnh và chuyển thành JPEG trước khi xếp hàng.
+- Ảnh xuất hiện trước nội dung. Nếu nội dung dài hơn giới hạn chú thích ảnh,
+  phần còn lại được gửi thành các tin liên tiếp; mỗi phần được lưu tiến độ riêng.
+- Bấm **Gửi thông báo** để xếp lịch. Khác thông báo nhập kho, thông báo thủ công
+  không có ngưỡng 1.000 tài khoản. Danh sách người nhận được chốt tại thời điểm gửi.
+- Gửi lỗi giữ nguyên bản soạn và ảnh để thử lại. Mã yêu cầu chống tạo trùng khi
+  thử lại cùng nội dung; sửa bản soạn tạo một yêu cầu gửi mới.
+- Chế độ demo chỉ cho xem trước. Các test dùng Telegram giả, không phát tin thật.
+
+API quản trị: `GET /api/admin/announcements`, `POST /api/admin/announcements`
+(JSON gồm `request_id` UUID, `text`, `image_data_url` hoặc `null`) và
+`GET /api/admin/announcements/{id}/image`. Mọi endpoint yêu cầu quyền admin,
+và gửi bằng cookie vẫn kiểm tra nguồn yêu cầu/header chống CSRF. Ảnh và hàng đợi
+được lưu trong database, không cần cấu hình thư mục upload hay dịch vụ bên ngoài.
+Worker chia sẻ với thông báo nhập kho, gửi có giới hạn tốc độ và lưu lại tiến độ
+khi restart. Trường hợp tiến trình dừng ngay sau khi Telegram nhận tin nhưng trước
+khi lưu trạng thái vẫn có thể khiến phần tin đó được gửi lại.
+
+## Thông báo Telegram khi bổ sung kho
+
+Mỗi lần admin tải TXT vào kho, hệ thống chỉ gửi thông báo khi **số tài khoản thực sự
+thêm mới lớn hơn 1.000**. Đúng 1.000 hoặc ít hơn không gửi; dòng trùng bị bỏ qua
+không được tính vào ngưỡng. Quy tắc áp dụng riêng cho mỗi lần nhập của mọi sản phẩm.
+
+Thông báo gồm tên sản phẩm, số lượng vừa thêm, tồn kho sau nhập và giá tại thời điểm
+nhập; nút **🛒 Mua ngay** mở bước chọn số lượng của đúng sản phẩm. Nội dung không
+chứa tài khoản/mật khẩu trong file kho và hiển thị theo ngôn ngữ của khách.
+
+Danh sách nhận gồm khách đã tương tác với bot tại thời điểm nhập, không gửi cho admin.
+Khách hàng có sẵn trong `users` được đồng bộ vào danh sách nhận khi khởi động;
+khách mới được ghi nhận ngay khi nhắn tin riêng với bot. Thông báo và danh sách nhận lưu cùng transaction nhập
+kho trong `restock_notifications` và `restock_deliveries`, được xử lý nền có giới
+hạn tốc độ, bỏ qua khách chặn bot và thử lại khi Telegram tạm lỗi hoặc giới hạn tốc độ.
+Khởi động lại tiếp tục các lượt gửi chưa hoàn tất. Telegram không hỗ trợ khóa chống
+lặp cho `sendMessage`: nếu tiến trình dừng sau khi Telegram nhận tin nhưng trước khi
+lưu trạng thái thành công, người nhận đó có thể nhận lại tin khi tiếp tục.
+
+Worker chạy cùng bot/API; API riêng cũng tự mở phiên gửi Telegram bằng `BOT_TOKEN`.
+Chế độ demo không tạo hoặc gửi thông báo. Tải TXT không tự thêm người mới vào danh
+sách nhận của một lần nhập đã hoàn tất.
+
 ## Cấu hình nạp ngân hàng
 
 Vào **Cấu hình → Cấu hình nạp ngân hàng** để chỉnh tên ngân hàng, số tài khoản,
@@ -84,6 +135,8 @@ tối đa 30 giây. Phiên hết hạn hoặc bị thu hồi sẽ quay về màn
   Mỗi tài khoản một dòng, không có tiêu đề; trường trống vẫn giữ dấu `|`.
   Tài khoản trùng trong cùng sản phẩm được bỏ qua. Nếu format đã đổi trong lúc chọn file,
   API từ chối nhập để người quản trị tải lại danh mục.
+  Có thể tải về file TXT các tài khoản chưa bán theo format sản phẩm, hoặc xóa toàn bộ
+  tồn chưa bán của một sản phẩm. Tài khoản đã bán và lịch sử đơn được giữ lại.
 - Giao dịch: hiển thị toàn bộ lịch sử nạp tiền, gồm giao dịch ngân hàng và yêu cầu
   chưa thanh toán. Bốn chỉ số tổng hợp gồm tổng tiền đã nạp, số giao dịch thành công,
   cần đối soát và hết hạn. Bộ lọc có Tất cả, Thành công, Cần đối soát, Hết hạn,

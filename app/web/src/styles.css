@@ -202,6 +202,10 @@ svg.icon {
   background: var(--green-pale);
   color: var(--green);
 }
+.icon-button:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
 .dot,
 .connection i {
   display: inline-block;
@@ -979,10 +983,12 @@ tr:last-child td {
   width: 15px;
   height: 15px;
 }
-.icon-button.delete-product-button {
+.icon-button.delete-product-button,
+.icon-button.delete-stock-button {
   color: var(--red);
 }
-.icon-button.delete-product-button:hover {
+.icon-button.delete-product-button:hover,
+.icon-button.delete-stock-button:hover {
   background: var(--red-pale);
   color: var(--red);
 }
@@ -1117,6 +1123,19 @@ tr:last-child td {
 .pager > div {
   display: flex;
   gap: 8px;
+}
+.pager > .pager-summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pager-page-size {
+  width: 102px;
+}
+.pager-page-size .revenue-period-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 .pager .button {
   min-height: 30px;

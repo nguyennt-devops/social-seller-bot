@@ -83,10 +83,11 @@ export function transactionResponse(
       ).includes(query),
   );
   const offset = Number(url.searchParams.get("offset") || 0);
+  const pageSize = Number(url.searchParams.get("limit") || 20);
   return {
-    items: filtered.slice(offset, offset + 20),
+    items: filtered.slice(offset, offset + pageSize),
     total: filtered.length,
-    has_more: offset + 20 < filtered.length,
+    has_more: offset + pageSize < filtered.length,
     summary,
   };
 }

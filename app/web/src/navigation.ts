@@ -2,6 +2,7 @@ import {
   Boxes,
   CreditCard,
   LayoutDashboard,
+  Megaphone,
   Package,
   Settings,
 } from "lucide-react";
@@ -36,6 +37,12 @@ export const navigation: {
     label: "Giao dịch",
     description: "Theo dõi toàn bộ giao dịch nạp tiền và đối soát thanh toán.",
     icon: CreditCard,
+  },
+  {
+    id: "announcements",
+    label: "Thông báo",
+    description: "Soạn và gửi thông báo đến toàn bộ khách hàng trên Telegram.",
+    icon: Megaphone,
   },
   {
     id: "settings",

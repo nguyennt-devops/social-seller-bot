@@ -5,6 +5,149 @@ import {
 } from "./transaction-fixtures";
 import type { Transaction } from "../src/types";
 
+test("page size controls requests, page offsets, filters and background recovery", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install();
+  let visibleCount = 205;
+  let pendingResponse: Promise<void> | undefined;
+  const items = Array.from({ length: 205 }, (_, index) =>
+    paymentTransaction({
+      id: index + 1,
+      external_id: `PAGE-${index + 1}`,
+      reference: `NAP${index + 1}`,
+      amount: 25000,
+    }),
+  );
+  await page.route("**/health", (route) =>
+    route.fulfill({ json: { status: "ok" } }),
+  );
+  await page.route("**/api/admin/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/session"))
+      return route.fulfill({
+        json: { verified: true, role: "admin", admin_id: 999 },
+      });
+    if (url.pathname.endsWith("/transactions")) {
+      await pendingResponse;
+      return route.fulfill({
+        json: transactionResponse(items.slice(0, visibleCount), url),
+      });
+    }
+    if (url.pathname.endsWith("/products"))
+      return route.fulfill({ json: { items: [] } });
+    if (url.pathname.endsWith("/overview"))
+      return route.fulfill({
+        json: {
+          admin_id: 999,
+          shop_name: "Pagination test",
+          daily: [],
+          settings: {},
+          stats: {
+            products: 0,
+            active_products: 0,
+            stock: 0,
+            pending_topups: 0,
+            payment_issues: visibleCount,
+            users: 1,
+            orders: 0,
+            revenue: 0,
+          },
+        },
+      });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  await page.goto("/admin/transactions");
+  const selector = page.getByRole("combobox", { name: "Số kết quả mỗi trang" });
+  async function selectPageSize(value: string) {
+    await selector.click();
+    await page.getByRole("option", { name: value, exact: true }).click();
+  }
+  const rows = page.locator(".transaction-table tbody tr");
+  const pager = page.locator(".pager");
+  const nextPage = page.getByRole("button", { name: "Tiếp", exact: true });
+  const previousPage = page.getByRole("button", { name: "Trước", exact: true });
+  await expect(rows).toHaveCount(20);
+  await expect(selector).toHaveText("20");
+  await selector.click();
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveText([
+    "20",
+    "50",
+    "100",
+    "200",
+  ]);
+  await expect(
+    page.getByRole("option", { name: "20", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: testInfo.outputPath("page-size-select.png") });
+  await selector.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(selector).toBeFocused();
+  await nextPage.click();
+  await expect(pager).toContainText("Trang 2 / 11");
+
+  let releaseResponse!: () => void;
+  pendingResponse = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  const sizeRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname.endsWith("/transactions") &&
+      url.searchParams.get("limit") === "50" &&
+      url.searchParams.get("offset") === "0"
+    );
+  });
+  await selectPageSize("50");
+  await sizeRequest;
+  await expect(selector).toBeDisabled();
+  await expect(rows).toHaveCount(20);
+  await expect(pager).toContainText("Trang 2 / 11");
+  releaseResponse();
+  pendingResponse = undefined;
+
+  for (const pageSize of [50, 100, 200]) {
+    await selectPageSize(String(pageSize));
+    await expect(selector).toHaveText(String(pageSize));
+    await expect(selector).toBeEnabled();
+    await expect(rows).toHaveCount(pageSize);
+    await expect(pager).toContainText(`Trang 1 / ${Math.ceil(205 / pageSize)}`);
+    await expect(previousPage).toBeDisabled();
+    await nextPage.click();
+    await expect(rows).toHaveCount(Math.min(pageSize, 205 - pageSize));
+    await expect(pager).toContainText(`Trang 2 / ${Math.ceil(205 / pageSize)}`);
+    await previousPage.click();
+    await expect(rows).toHaveCount(pageSize);
+  }
+
+  await selectPageSize("50");
+  await expect(rows).toHaveCount(50);
+  for (let pageIndex = 1; pageIndex <= 4; pageIndex += 1) {
+    await nextPage.click();
+    await expect(pager).toContainText(`Trang ${pageIndex + 1} / 5`);
+  }
+  visibleCount = 22;
+  await page.clock.runFor(5000);
+  await expect(rows).toHaveCount(22);
+  await expect(pager).toContainText("Trang 1 / 1");
+  await expect(selector).toHaveText("50");
+  await expect(previousPage).toBeDisabled();
+  await expect(nextPage).toBeDisabled();
+
+  await page.getByRole("button", { name: /^Thành công/ }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(selector).toBeEnabled();
+  await selectPageSize("200");
+  await expect(selector).toHaveText("200");
+  await expect(pager).not.toContainText("kết quả");
+  await expect(pager).toContainText("Trang 1 / 1");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
 test("transaction ledger filters every status, searches customers, paginates and shows details", async ({
   page,
 }, testInfo) => {
@@ -117,7 +260,7 @@ test("transaction ledger filters every status, searches customers, paginates and
   await page.getByRole("button", { name: "Tiếp", exact: true }).click();
   await nextPageRequest;
   await expect(page.locator(".transaction-table tbody tr")).toHaveCount(20);
-  await expect(page.locator(".pager")).toContainText("1–20");
+  await expect(page.locator(".pager")).toContainText("Trang 1 / 2");
   await expect(
     page.locator(".transaction-panel .spinner, .transaction-panel .loading"),
   ).toHaveCount(0);
@@ -128,7 +271,7 @@ test("transaction ledger filters every status, searches customers, paginates and
   releaseTransactions();
   holdTransactions = undefined;
   await expect(page.locator(".transaction-table tbody tr")).toHaveCount(5);
-  await expect(page.locator(".pager")).toContainText("21–25");
+  await expect(page.locator(".pager")).toContainText("Trang 2 / 2");
   holdTransactions = new Promise<void>((resolve) => {
     releaseTransactions = resolve;
   });
@@ -142,7 +285,7 @@ test("transaction ledger filters every status, searches customers, paginates and
   await page.getByRole("button", { name: /^Thành công/ }).click();
   await statusRequest;
   await expect(page.locator(".transaction-table tbody tr")).toHaveCount(5);
-  await expect(page.locator(".pager")).toContainText("21–25");
+  await expect(page.locator(".pager")).toContainText("Trang 2 / 2");
   await expect(
     page.locator(".transaction-panel .spinner, .transaction-panel .loading"),
   ).toHaveCount(0);

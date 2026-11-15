@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Package, Plus } from "lucide-react";
+import { Package, Plus, Rows3 } from "lucide-react";
+import StyledSelect from "./StyledSelect";
 
 export function Skeleton({ lines = 3 }: { lines?: number }) {
   return (
@@ -34,40 +35,54 @@ export function Empty({
 
 export function Pager({
   offset,
-  count,
   more,
   busy,
   total,
+  pageSize,
+  changePageSize,
   change,
 }: {
   offset: number;
-  count: number;
   more: boolean;
   busy: boolean;
   total?: number;
+  pageSize: number;
+  changePageSize: (pageSize: number) => void;
   change: (offset: number) => void;
 }) {
-  const page = Math.floor(offset / 20) + 1;
+  const page = Math.floor(offset / pageSize) + 1;
   const pages =
-    total !== undefined ? Math.max(1, Math.ceil(total / 20)) : undefined;
+    total !== undefined ? Math.max(1, Math.ceil(total / pageSize)) : undefined;
   return (
     <div className="pager">
-      <span>
-        {count ? `${offset + 1}–${offset + count}` : "0"} kết quả · 20 / trang
+      <div className="pager-summary">
+        <StyledSelect
+          label="Số kết quả mỗi trang"
+          icon={Rows3}
+          className="pager-page-size"
+          value={pageSize}
+          disabled={busy}
+          options={[20, 50, 100, 200].map((size) => ({
+            value: size,
+            label: String(size),
+          }))}
+          change={changePageSize}
+        />
+        <span>/ trang</span>
         {pages !== undefined && ` · Trang ${page} / ${pages}`}
-      </span>
+      </div>
       <div>
         <button
           className="button secondary"
           disabled={!offset || busy}
-          onClick={() => change(Math.max(0, offset - 20))}
+          onClick={() => change(Math.max(0, offset - pageSize))}
         >
           Trước
         </button>
         <button
           className="button secondary"
           disabled={!more || busy}
-          onClick={() => change(offset + 20)}
+          onClick={() => change(offset + pageSize)}
         >
           Tiếp
         </button>

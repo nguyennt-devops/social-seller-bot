@@ -3,8 +3,10 @@ import type { FormEvent } from "react";
 import {
   ArrowDownToLine,
   Check,
+  Download,
   FileUp,
   LoaderCircle,
+  PackageMinus,
   PackagePlus,
   Pencil,
   Trash2,
@@ -19,6 +21,8 @@ export function ProductTable({
   showStockUnit = true,
   edit,
   upload,
+  download,
+  clearStock,
   remove,
 }: {
   products: Product[];
@@ -26,6 +30,8 @@ export function ProductTable({
   showStockUnit?: boolean;
   edit: (product: Product) => void;
   upload: (product: Product) => void;
+  download: (product: Product) => void;
+  clearStock: (product: Product) => void;
   remove: (product: Product) => void;
 }) {
   const toneFor = (product: Product) => {
@@ -116,6 +122,26 @@ export function ProductTable({
                     <span className="action-label">Nhập kho</span>
                   </button>
                   <button
+                    onClick={() => download(product)}
+                    className="icon-button"
+                    title={`Tải Kho ${product.name}`}
+                    aria-label={`Tải kho ${product.name}`}
+                    disabled={product.stock === 0}
+                  >
+                    <Download size={16} aria-hidden="true" />
+                    <span className="action-label">Tải kho</span>
+                  </button>
+                  <button
+                    onClick={() => clearStock(product)}
+                    className="icon-button delete-stock-button"
+                    title={`Xóa Kho ${product.name}`}
+                    aria-label={`Xóa kho ${product.name}`}
+                    disabled={product.stock === 0}
+                  >
+                    <PackageMinus size={16} aria-hidden="true" />
+                    <span className="action-label">Xóa kho</span>
+                  </button>
+                  <button
                     onClick={() => edit(product)}
                     className="icon-button"
                     title={`Chỉnh Sửa ${product.name}`}
@@ -201,6 +227,69 @@ export function DeleteProductForm({
               <Trash2 size={16} />
             )}
             Xác nhận xóa
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function ClearStockForm({
+  product,
+  clear,
+  close,
+}: {
+  product: Product;
+  clear: () => Promise<void>;
+  close: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submitting = useRef(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await clear();
+    } catch (error) {
+      setError(getErrorMessage(error));
+      setBusy(false);
+      submitting.current = false;
+    }
+  }
+  return (
+    <Modal title="Xóa kho chưa bán" kicker="Kho hàng" close={close} busy={busy}>
+      <form onSubmit={submit}>
+        <p>
+          Xóa toàn bộ <strong>{formatNumber(product.stock)}</strong> tài khoản
+          chưa bán của <strong>{product.name}</strong>? Tài khoản đã bán và lịch
+          sử đơn hàng được giữ lại.
+        </p>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={close}
+            autoFocus
+          >
+            Hủy
+          </button>
+          <button className="button danger" disabled={busy}>
+            {busy ? (
+              <LoaderCircle size={16} className="animate-spin" />
+            ) : (
+              <PackageMinus size={16} />
+            )}
+            Xác nhận xóa kho
           </button>
         </div>
       </form>
