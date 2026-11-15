@@ -14,6 +14,8 @@ app/
   runtime.py                   Khởi động, dừng và phối hợp các dịch vụ
   api/
     application.py             Tạo FastAPI, xử lý lỗi và header chung
+    admin.py                   Xác thực phiên và các route quản trị
+    admin_schemas.py           Kiểm tra dữ liệu đầu vào quản trị
     schemas.py                 Kiểu dữ liệu trả về
     public.py                  Sáu API mua hàng dùng GET
     webhooks.py                Nhận và xác thực webhook Pay2S
@@ -43,11 +45,45 @@ app/
     database.py                Truy vấn và giao dịch nghiệp vụ
     schema.py                  Định nghĩa bảng và index SQLite
     migrations.py              Nâng cấp database cũ khi khởi động
+    overview.py                Truy vấn thống kê và doanh thu dashboard
+    settings.py                Áp dụng cấu hình thanh toán đã lưu lên mặc định
+    reconciliation.py          Đối soát giao dịch và ghi nhận quyết định quản trị
+    transactions.py            Tổng hợp sổ giao dịch và tìm kiếm
+    usdt.py                    Ghi nhận giao dịch USDT trong transaction
 tests/                         Kiểm thử với database tạm và Telegram giả lập
 examples/                      File nhập kho mẫu
 ```
 
 `bot.py` và `api.py` chỉ là điểm chạy. Code nghiệp vụ nằm trong `app/`; không đặt xử lý nghiệp vụ mới vào hai file này.
+
+Các handler chỉ nhận yêu cầu, xác thực và gọi nghiệp vụ. Đặt truy vấn thống kê trong
+`storage/overview.py`, quy tắc chọn cấu hình thanh toán trong `storage/settings.py`,
+và schema đầu vào quản trị trong `api/admin_schemas.py`. `Database` tiếp tục giữ ranh giới
+transaction của ví, kho và đơn hàng; khởi tạo bằng `await database.initialize()`.
+
+Frontend chia thành `components/` (đăng nhập, modal, sản phẩm), `dashboard/` và
+`settings/`. `navigation.ts` quản lý đường dẫn; `api.ts` quản lý HTTP và xác thực;
+`formatting.ts` quản lý cách hiển thị số, tiền, ngày và lỗi. Import trực tiếp từ module
+sở hữu chức năng, tránh thêm file tổng hợp chỉ để xuất lại các thành phần.
+
+## Quy ước đặt tên và dọn code
+
+- Dùng `snake_case` cho Python, `camelCase` cho biến/hàm TypeScript và `PascalCase`
+  cho component/kiểu dữ liệu. Tên phải nói rõ dữ liệu hoặc hành động.
+- Viết đầy đủ `configuration`, `database`, `connection`, `cursor`, `transaction`,
+  `product`, `reference`, `index`, `event`; không dùng `cfg`, `db`, `conn`, `cur`,
+  `tx` hay ký tự đơn làm tên biến. Dùng tên hàm rõ mục đích như `translate`,
+  `formatMoney`, `formatTimestamp`, `getErrorMessage`.
+- Giữ tên bắt buộc của thư viện và giao thức: `self`, `cls`, `init=False` của
+  dataclass, `ref` của React, ID, API, HTTP, SQL, QR, USDT và tên trường webhook.
+  Biến `_` dành cho giá trị cố ý bỏ qua.
+- Khi đổi tên, cập nhật cả nơi gọi và kiểm thử. Tên trường JSON, tham số URL,
+  cột SQLite và biến môi trường là hợp đồng bên ngoài, không đổi theo tên biến nội bộ.
+- Chỉ xóa hàm không còn nơi gọi sau khi kiểm tra cả decorator, callback, đăng ký
+  route và kiểm thử. Migration dữ liệu cũ vẫn cần được giữ.
+- Nội bộ dùng `Config.database_path`, `Config.application_environment`,
+  `BotContext.configuration` và `BotContext.database`. Biến môi trường tương ứng
+  vẫn là `DB_PATH` và `APP_ENV`.
 
 ## Chạy và kiểm tra
 
@@ -57,6 +93,17 @@ examples/                      File nhập kho mẫu
 .\.venv\Scripts\python.exe -B -m ruff format --check .
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
+
+Kiểm tra frontend từ `app/web`:
+
+```powershell
+npm run typecheck
+npm run format:check
+npm run build
+npm test -- --project=desktop --project=mobile
+```
+
+Dùng `npm run format` để định dạng frontend và `ruff format .` để định dạng Python.
 
 Để định dạng code sau khi sửa:
 

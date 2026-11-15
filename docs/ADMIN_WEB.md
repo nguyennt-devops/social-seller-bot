@@ -122,10 +122,15 @@ npm run dev
 Mở `http://127.0.0.1:5173/admin/`. Vite proxy `/api` về `http://127.0.0.1:8000`;
 sửa `vite.config.ts` nếu API dùng cổng khác. Cấu trúc frontend:
 
-- `src/App.tsx`: điều hướng, dữ liệu và các màn hình quản trị.
+- `src/App.tsx`: phối hợp phiên đăng nhập, đồng bộ dữ liệu và các màn hình quản trị.
+- `src/navigation.ts`: danh sách màn hình và ánh xạ đường dẫn.
 - `src/Transactions.tsx`, `src/transactions.css`: lịch sử nạp tiền, bộ lọc, chỉ số và chi tiết.
-- `src/components.tsx`: biểu mẫu, modal, bảng và các component dùng lại.
-- `src/api.ts`, `src/types.ts`: HTTP client và kiểu dữ liệu.
+- `src/components/`: đăng nhập, modal, bảng, biểu mẫu sản phẩm và thành phần dùng chung.
+- `src/dashboard/`: các thành phần trình bày của trang tổng quan.
+- `src/settings/`: màn hình cấu hình và biểu mẫu USDT.
+- `src/api.ts`: HTTP client và xác minh phiên quản trị.
+- `src/formatting.ts`: định dạng tiền, số, thời gian, tiêu đề và thông báo lỗi.
+- `src/types.ts`: kiểu dữ liệu chia sẻ giữa các màn hình.
 - `src/styles.css`: Tailwind và các quy tắc trình bày dùng chung.
 - `src/responsive.css`: menu dưới cho điện thoại, bảng dạng thẻ, vùng chạm và biểu mẫu thích ứng.
 - `src/desktop.css`: cỡ chữ, khoảng cách và bảng tối ưu cho laptop/desktop; chữ nội dung 14–16 px, tiêu đề khu vực 18 px và tiêu đề trang 32 px.
@@ -134,6 +139,8 @@ sửa `vite.config.ts` nếu API dùng cổng khác. Cấu trúc frontend:
 
 ```powershell
 cd app/web
+npm run typecheck
+npm run format:check
 npm run build
 npx playwright install chromium
 npm test
