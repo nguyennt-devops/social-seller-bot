@@ -1,9 +1,9 @@
 """Validated request bodies for the administration API."""
 
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 
@@ -19,10 +19,18 @@ class NewProduct(BaseModel):
 
 class ProductChanges(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    price: int = Field(ge=1, le=10_000_000, strict=True)
-    active: bool
-    format: str
-    product_type: str = Field(min_length=1, max_length=80)
+    price: int | None = Field(default=None, ge=1, le=10_000_000, strict=True)
+    active: bool | None = None
+    format: str | None = None
+    product_type: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode='after')
+    def validate_changes(self) -> Self:
+        if not self.model_fields_set or any(
+            getattr(self, field) is None for field in self.model_fields_set
+        ):
+            raise ValueError('Provide at least one product field, with no null values')
+        return self
 
 
 class TopupDecision(BaseModel):

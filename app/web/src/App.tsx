@@ -100,6 +100,7 @@ export default function App() {
     [toast, setToast] = useState("");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all");
+  const [pendingVisibility, setPendingVisibility] = useState<number[]>([]);
 
   useEffect(() => {
     const changed = () => {
@@ -375,6 +376,36 @@ export default function App() {
         ? "Đã lưu thay đổi sản phẩm."
         : "Đã tạo sản phẩm. Bạn có thể nhập kho ngay.",
     );
+  }
+  async function toggleProductVisibility(product: Product) {
+    const active = !product.active;
+    setPendingVisibility((pending) => [...pending, product.id]);
+    try {
+      const updated = await api<Product>(`/products/${product.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active }),
+      });
+      setData(
+        (current) =>
+          current && {
+            ...current,
+            products: current.products.map((item) =>
+              item.id === product.id
+                ? { ...item, active: updated.active }
+                : item,
+            ),
+          },
+      );
+      setToast(updated.active ? "Đã hiện sản phẩm." : "Đã ẩn sản phẩm.");
+      refresh();
+    } catch (error) {
+      if (!(error instanceof ApiError && [401, 403].includes(error.status)))
+        setToast(getErrorMessage(error));
+    } finally {
+      setPendingVisibility((pending) =>
+        pending.filter((id) => id !== product.id),
+      );
+    }
   }
   async function importStock(file: File, product: Product) {
     const result = await api<{ added: number; skipped: number }>(
@@ -800,6 +831,14 @@ export default function App() {
                             products={filtered}
                             inventory={view === "inventory"}
                             showStockUnit={view !== "products"}
+                            visibility={
+                              view === "products"
+                                ? {
+                                    toggle: toggleProductVisibility,
+                                    pending: pendingVisibility,
+                                  }
+                                : undefined
+                            }
                             edit={edit}
                             upload={upload}
                             download={downloadStock}

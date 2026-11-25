@@ -267,6 +267,9 @@
   th.product-actions-heading {
     width: 250px;
   }
+  th.product-actions-heading.with-visibility {
+    width: 288px;
+  }
   .product-cell,
   .product-cell > div {
     min-width: 0;

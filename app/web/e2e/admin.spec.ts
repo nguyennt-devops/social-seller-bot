@@ -8,6 +8,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
   page,
 }, testInfo) => {
   const errors: string[] = [];
+  const productChanges: Record<string, unknown>[] = [];
   let deleteRequests = 0;
   await page.route("**/health", (route) =>
     route.fulfill({ json: { status: "ok" } }),
@@ -156,8 +157,12 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
       return route.fulfill({ status: 201, json: product });
     }
     if (path === "/products/1" && request.method() === "PATCH") {
+      const changes = request.postDataJSON();
+      productChanges.push(changes);
       products = products.map((p) =>
-        p.id === 1 ? { ...p, ...request.postDataJSON() } : p,
+        p.id === 1
+          ? { ...p, ...changes, active: Number(changes.active ?? p.active) }
+          : p,
       );
       return route.fulfill({ json: products[0] });
     }
@@ -317,15 +322,31 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
   await page.screenshot({ path: testInfo.outputPath("product-form.png") });
   await page.getByRole("button", { name: "Tạo sản phẩm", exact: true }).click();
   await expect(page.getByText("New resource", { exact: true })).toBeVisible();
+  const productRow = page
+    .getByRole("row")
+    .filter({ hasText: "Hotmail · Full access" });
+  await productRow
+    .getByRole("button", { name: "Ẩn sản phẩm Hotmail · Full access" })
+    .click();
+  await expect(productRow.getByText("Đang ẩn")).toBeVisible();
+  expect(productChanges.at(-1)).toEqual({ active: false });
   await page
     .getByRole("button", {
       name: "Chỉnh sửa Hotmail · Full access",
       exact: true,
     })
     .click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await page.getByLabel("Giá bán (VNĐ)").fill("30000");
   await page.getByRole("button", { name: "Lưu thay đổi", exact: true }).click();
   await expect(page.getByText("30.000", { exact: true })).toBeVisible();
+  await expect(productRow.getByText("Đang ẩn")).toBeVisible();
+  expect(productChanges.at(-1)).not.toHaveProperty("active");
+  await productRow
+    .getByRole("button", { name: "Hiện sản phẩm Hotmail · Full access" })
+    .click();
+  await expect(productRow.getByText("Đang bán")).toBeVisible();
+  expect(productChanges.at(-1)).toEqual({ active: true });
   await page
     .getByRole("button", { name: "Xóa sản phẩm New resource", exact: true })
     .click();

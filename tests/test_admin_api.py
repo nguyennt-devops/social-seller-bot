@@ -236,6 +236,29 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(response.status_code, 400)
         self.assertEqual((await self.database.product(product_id))['price'], 20000)
 
+    async def test_visibility_and_product_details_can_be_updated_independently(self):
+        path = f'/api/admin/products/{self.product_id}'
+        original = dict(await self.database.product(self.product_id))
+
+        response = await self.client.patch(path, headers=self.auth, json={'active': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {**original, 'active': 0})
+        self.assertEqual(await self.database.products(), [])
+
+        details = {'price': 30000, 'format': 'Email|Password', 'product_type': 'email'}
+        response = await self.client.patch(path, headers=self.auth, json=details)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {**original, **details, 'active': 0})
+
+        for invalid in ({}, {'active': None}):
+            response = await self.client.patch(path, headers=self.auth, json=invalid)
+            self.assertEqual(response.status_code, 422, response.text)
+
+        response = await self.client.patch(path, headers=self.auth, json={'active': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {**original, **details, 'active': 1})
+        self.assertEqual([row['id'] for row in await self.database.products()], [self.product_id])
+
     async def upload(self, content, format='Email|Password', headers=None):
         return await self.client.post(
             f'/api/admin/products/{self.product_id}/inventory',

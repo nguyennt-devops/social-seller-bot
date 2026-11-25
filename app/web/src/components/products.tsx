@@ -4,6 +4,8 @@ import {
   ArrowDownToLine,
   Check,
   Download,
+  Eye,
+  EyeOff,
   FileUp,
   LoaderCircle,
   PackageMinus,
@@ -19,6 +21,7 @@ export function ProductTable({
   products,
   inventory,
   showStockUnit = true,
+  visibility,
   edit,
   upload,
   download,
@@ -28,6 +31,7 @@ export function ProductTable({
   products: Product[];
   inventory?: boolean;
   showStockUnit?: boolean;
+  visibility?: { toggle: (product: Product) => void; pending: number[] };
   edit: (product: Product) => void;
   upload: (product: Product) => void;
   download: (product: Product) => void;
@@ -52,7 +56,11 @@ export function ProductTable({
             <th>{inventory ? "Định dạng tài khoản" : "Giá bán"}</th>
             <th>Tồn kho</th>
             <th>Trạng thái</th>
-            <th className="product-actions-heading">Thao tác</th>
+            <th
+              className={`product-actions-heading${visibility ? " with-visibility" : ""}`}
+            >
+              Thao tác
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -150,6 +158,24 @@ export function ProductTable({
                     <Pencil size={15} />
                     <span className="action-label">Chỉnh sửa</span>
                   </button>
+                  {visibility && (
+                    <button
+                      onClick={() => visibility.toggle(product)}
+                      className="icon-button"
+                      title={`${product.active ? "Ẩn" : "Hiện"} sản phẩm ${product.name}`}
+                      aria-label={`${product.active ? "Ẩn" : "Hiện"} sản phẩm ${product.name}`}
+                      disabled={visibility.pending.includes(product.id)}
+                    >
+                      {product.active ? (
+                        <EyeOff size={16} aria-hidden="true" />
+                      ) : (
+                        <Eye size={16} aria-hidden="true" />
+                      )}
+                      <span className="action-label">
+                        {product.active ? "Ẩn" : "Hiện"}
+                      </span>
+                    </button>
+                  )}
                   <button
                     onClick={() => remove(product)}
                     className="icon-button delete-product-button"
@@ -335,7 +361,7 @@ export function ProductForm({
     try {
       await save(
         product
-          ? { ...body, active: form.get("active") === "on" }
+          ? body
           : {
               ...body,
               name: String(form.get("name")),
@@ -438,17 +464,6 @@ export function ProductForm({
               Dùng định dạng mẫu
             </button>
           </div>
-          {product && (
-            <label className="switch-label" htmlFor="active">
-              Hiển thị sản phẩm trong cửa hàng
-              <input
-                id="active"
-                name="active"
-                type="checkbox"
-                defaultChecked={!!product.active}
-              />
-            </label>
-          )}
           {error && (
             <p className="error-text" role="alert">
               {error}

@@ -249,7 +249,7 @@ def create_admin_router(
     async def update_product(
         product_id: int, body: ProductChanges, admin_id: int = Depends(authenticate)
     ):
-        await database.set_product(product_id, **body.model_dump())
+        await database.set_product(product_id, **body.model_dump(exclude_unset=True))
         return dict(await database.product(product_id))
 
     @router.delete('/api/admin/products/{product_id}', status_code=204)
