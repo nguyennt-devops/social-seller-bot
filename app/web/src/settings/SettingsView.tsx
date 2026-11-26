@@ -92,7 +92,10 @@ export default function SettingsView({
               label="Giới hạn file xuất"
               value={`${overview.settings.order_max_export_mb} MB`}
             />
-            <Setting label="Giới hạn nhập TXT" value="2 MB / 5.000 tài khoản" />
+            <Setting
+              label="Giới hạn nhập TXT"
+              value={`${overview.settings.inventory_import_max_mb} MB`}
+            />
           </div>
         </section>
       </div>

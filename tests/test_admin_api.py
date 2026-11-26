@@ -320,9 +320,17 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             ).status_code,
             404,
         )
-        await self.upload(
-            b'sold@example.com|sold-secret\nkeep@example.com|keep-secret\nalso@example.com|also-secret'
+        stock_format = (
+            'Username|Password|TwoFA|Email|EmailPassword|RefreshToken|ClientId|EmailRecovery'
         )
+        await self.database.set_product(self.product_id, format=stock_format)
+        response = await self.upload(
+            b'|sold-secret||sold@example.com||||\n'
+            b'| keep-secret ||keep@example.com||||\n'
+            b'also|also-secret|001234|also@example.com|mail-pw|token|client|recover@example.com',
+            format=stock_format,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
         topup = await self.database.create_topup(1, 100000)
         await self.database.process_topup(topup['id'], 999, True)
         quote = await self.database.create_quote(1, self.product_id, 1)
@@ -338,7 +346,9 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn('chua-ban.txt', response.headers['content-disposition'])
         self.assertEqual(
-            response.content, b'keep@example.com|keep-secret\nalso@example.com|also-secret\n'
+            response.content,
+            b' keep-secret |keep@example.com\n'
+            b'also|also-secret|001234|also@example.com|mail-pw|token|client|recover@example.com\n',
         )
         self.assertNotIn(b'sold-secret', response.content)
         self.assertEqual((await self.database.product(self.product_id))['stock'], 2)
@@ -518,11 +528,51 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         await reopened.initialize()
         self.assertIsNone(await reopened.product(self.product_id))
 
-    async def test_import_file_and_row_limits(self):
-        self.assertEqual((await self.upload(b'a' * (2 * 1024 * 1024 + 1))).status_code, 413)
-        response = await self.upload(b'a@example.com|secret\n' * 5001)
-        self.assertGreaterEqual(response.status_code, 400)
+    async def test_import_file_size_limit_accepts_more_than_twenty_thousand_rows(self):
+        setting_key = 'inventory_import_max_mb'
+        self.assertEqual((await self.database.get_settings())[setting_key], '10')
+        file_limit = 10 * 1024 * 1024
+        account_count = 25_000
+        row_width, longer_rows = divmod(file_limit, account_count)
+        rows = []
+        for index in range(account_count):
+            prefix = f'account{index:05d}@example.com|'.encode()
+            length = row_width + (index < longer_rows) - len(prefix) - 1
+            rows.append(prefix + b'x' * length + b'\n')
+        content = b''.join(rows)
+        self.assertEqual(len(content), file_limit)
+
+        async def oversized_file():
+            yield content
+            yield b'\n'
+
+        response = await self.upload(oversized_file())
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertEqual(response.json()['error']['code'], 'file_too_large')
+
+        await self.database.set_settings({setting_key: '5'})
+        response = await self.upload(content)
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertIn('5 MB', response.json()['error']['message'])
+
         self.assertEqual((await self.database.product(self.product_id))['stock'], 0)
+
+        await self.database.set_settings({setting_key: '10'})
+        response = await self.upload(content)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'added': account_count, 'skipped': 0})
+        self.assertEqual((await self.database.product(self.product_id))['stock'], account_count)
+
+        await self.database.set_settings({setting_key: '11'})
+        await self.database.initialize()
+        overview = await self.client.get('/api/admin/overview', headers=self.auth)
+        self.assertEqual(overview.json()['settings'][setting_key], 11)
+        response = await self.upload(oversized_file())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'added': 0, 'skipped': account_count})
+
+        await self.database.set_settings({setting_key: 'invalid'})
+        self.assertEqual(await self.database.inventory_import_max_mb(), 10)
 
     async def test_approve_twice_credits_once_and_records_admin(self):
         topup = await self.database.create_topup(1, 20000)

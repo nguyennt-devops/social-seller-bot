@@ -123,7 +123,7 @@ demo@example.com|password|refresh_token|client_id|recovery@example.com
 
 Giữ dấu `|` cho trường trống, kể cả trường cuối. Nếu format có `PasswordRecovery`, trường này trống được lưu NULL. Các trường không có trong format để trống trong database. Giữ nguyên số 0 đầu của 2FA và khoảng trắng trong mật khẩu/token; username và email được bỏ khoảng trắng đầu/cuối. Format nhập kho cần có Username hoặc Email. Không dùng dấu `|` hoặc ký tự xuống dòng bên trong một trường.
 
-Mỗi lần nhập tối đa 2 MB / 5.000 dòng. File có dòng lỗi sẽ bị từ chối trước khi ghi kho. Trong cùng sản phẩm, bot bỏ qua username trùng không phân biệt hoa thường; khi username trống thì dùng email để kiểm tra trùng, kể cả tài khoản đã bán. Các username khác nhau được dùng chung email liên kết; các sản phẩm khác nhau có kho độc lập.
+Giới hạn nhập kho tính theo dung lượng file, mặc định là 10 MB và lưu tại `settings.inventory_import_max_mb` trong SQLite. Nếu có dòng lỗi, hệ thống hủy toàn bộ lượt nhập. Trong cùng sản phẩm, bot bỏ qua username trùng không phân biệt hoa thường; khi username trống thì dùng email để kiểm tra trùng, kể cả tài khoản đã bán. Các username khác nhau được dùng chung email liên kết; các sản phẩm khác nhau có kho độc lập.
 
 ### Format sản phẩm và file giao hàng
 

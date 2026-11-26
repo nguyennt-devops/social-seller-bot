@@ -146,6 +146,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
             manual_topups_enabled: false,
             max_concurrent_orders: 1,
             order_max_export_mb: 40,
+            inventory_import_max_mb: 12,
           },
         },
       });
@@ -377,6 +378,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
       exact: true,
     })
     .click();
+  await expect(dialog.getByText(/Tối đa 12 MB/)).toBeVisible();
   await page.getByLabel("Chọn file TXT").setInputFiles({
     name: "stock.txt",
     mimeType: "text/plain",
@@ -447,9 +449,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
     .click();
   await page.getByRole("link", { name: "Cấu hình", exact: true }).click();
   await checkLayout();
-  await expect(
-    page.getByText("2 MB / 5.000 tài khoản", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("12 MB", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Đăng xuất", exact: true }).click();
   await expect(page.getByLabel("API key")).toHaveValue("");
   await page.reload();

@@ -3,6 +3,9 @@
 from app.config import Config
 from app.payments.usdt_bep20 import valid_bep20_address
 
+INVENTORY_IMPORT_MAX_MB_KEY = 'inventory_import_max_mb'
+DEFAULT_INVENTORY_IMPORT_MAX_MB = 10
+
 
 def resolve_payment_settings(stored: dict[str, str], configuration: Config) -> dict:
     raw_rate = stored.get('usdt_vnd_rate', '').strip()

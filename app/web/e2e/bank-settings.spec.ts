@@ -19,6 +19,7 @@ test("bank settings save independently, persist on reload and fit the viewport",
     usdt_vnd_rate: 26000,
     max_concurrent_orders: 1,
     order_max_export_mb: 40,
+    inventory_import_max_mb: 10,
   };
   const writes: unknown[] = [];
   const errors: string[] = [];

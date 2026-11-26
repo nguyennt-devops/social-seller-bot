@@ -26,7 +26,7 @@ from app.api.announcements import register_announcement_routes
 from app.api_keys import hash_api_key, valid_api_key
 from app.config import Config
 from app.errors import ShopError
-from app.inventory.txt import MAX_TXT_BYTES, parse_inventory
+from app.inventory.txt import iter_inventory
 from app.payments.usdt_bep20 import valid_bep20_address
 from app.storage.database import Database
 from app.storage.overview import load_overview
@@ -188,6 +188,7 @@ def create_admin_router(
                 'usdt_vnd_rate': payment_configuration['usdt_vnd_rate'],
                 'max_concurrent_orders': configuration.max_concurrent_orders,
                 'order_max_export_mb': configuration.order_max_export_mb,
+                'inventory_import_max_mb': await database.inventory_import_max_mb(),
             },
         }
 
@@ -269,15 +270,16 @@ def create_admin_router(
         product_format: str = Header(alias='X-Product-Format'),
         admin_id: int = Depends(authenticate),
     ):
+        max_mb = await database.inventory_import_max_mb()
+        max_bytes = max_mb * 1024 * 1024
         content = bytearray()
         async for chunk in request.stream():
+            if len(content) + len(chunk) > max_bytes:
+                raise ShopError(f'File TXT tối đa {max_mb} MB.', 'file_too_large', 413)
             content.extend(chunk)
-            if len(content) > MAX_TXT_BYTES:
-                raise ShopError('File TXT tối đa 2 MB.', 'file_too_large', 413)
-        rows = parse_inventory(bytes(content), product_format)
         added, skipped = await database.add_inventory(
             product_id,
-            rows,
+            iter_inventory(content, product_format),
             expected_format=product_format,
             announce_restock=not configuration.demo_mode,
         )

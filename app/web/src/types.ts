@@ -105,6 +105,7 @@ export interface Overview {
     usdt_vnd_rate?: number;
     max_concurrent_orders: number;
     order_max_export_mb: number;
+    inventory_import_max_mb: number;
   };
 }
 export type View =

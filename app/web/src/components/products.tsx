@@ -491,11 +491,13 @@ export function ProductForm({
 export function ImportForm({
   products,
   selected,
+  maxFileMb,
   save,
   close,
 }: {
   products: Product[];
   selected?: Product;
+  maxFileMb: number;
   save: (file: File, product: Product) => Promise<void>;
   close: () => void;
 }) {
@@ -505,19 +507,22 @@ export function ImportForm({
     [busy, setBusy] = useState(false),
     [dragging, setDragging] = useState(false);
   const product = products.find((product) => product.id === id);
+  const maxFileBytes = maxFileMb * 1024 * 1024;
+  const sizeError = `File TXT tối đa ${maxFileMb} MB.`;
   function choose(file?: File) {
     setError("");
     setFile(undefined);
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".txt"))
       return setError("Vui lòng chọn file .txt.");
-    if (file.size > 2 * 1024 * 1024) return setError("File TXT tối đa 2 MB.");
+    if (file.size > maxFileBytes) return setError(sizeError);
     setFile(file);
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!file || !product)
       return setError("Vui lòng chọn sản phẩm và file TXT.");
+    if (file.size > maxFileBytes) return setError(sizeError);
     setBusy(true);
     setError("");
     try {
@@ -571,7 +576,9 @@ export function ImportForm({
           >
             <FileUp className="mx-auto" />
             <strong>Kéo thả file TXT vào đây</strong>
-            <small>hoặc nhấn để chọn file · UTF-8 · Tối đa 2 MB</small>
+            <small>
+              hoặc nhấn để chọn file · UTF-8 · Tối đa {maxFileMb} MB
+            </small>
             <input
               aria-label="Chọn file TXT"
               type="file"
@@ -586,8 +593,8 @@ export function ImportForm({
             </div>
           )}
           <p className="field-help">
-            Mỗi tài khoản một dòng, không có tiêu đề. Tối đa 5.000 dòng mỗi lần
-            nhập. Tài khoản trùng trong cùng sản phẩm được bỏ qua.
+            Mỗi tài khoản một dòng, không có tiêu đề. Tài khoản trùng trong cùng
+            sản phẩm được bỏ qua.
           </p>
           {error && (
             <p className="error-text" role="alert">

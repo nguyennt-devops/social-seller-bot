@@ -131,12 +131,13 @@ tối đa 30 giây. Phiên hết hạn hoặc bị thu hồi sẽ quay về màn
   gộp theo tháng/ngày/giờ Việt Nam, tính cả kỳ hiện tại. Các kỳ không có đơn được
   hiển thị bằng 0. Đổi khoảng thời gian tải ngầm và giữ lựa chọn khi chuyển trang.
 - Sản phẩm: tạo mới; sửa giá, format, product type và ẩn/hiện; tìm kiếm, lọc trạng thái.
-- Kho tài nguyên: xem tồn theo sản phẩm; nhập file TXT UTF-8 tối đa 2 MB / 5.000 dòng.
+- Kho tài nguyên cho phép xem tồn theo sản phẩm và nhập file TXT UTF-8. Giới hạn dung lượng mặc định là 10 MB. Đổi dung lượng bằng khóa `inventory_import_max_mb` trong bảng `settings`, với giá trị là số nguyên dương tính theo MB. Trang Cấu hình và form nhập kho hiển thị giá trị từ API.
   Mỗi tài khoản một dòng, không có tiêu đề; trường trống vẫn giữ dấu `|`.
   Tài khoản trùng trong cùng sản phẩm được bỏ qua. Nếu format đã đổi trong lúc chọn file,
   API từ chối nhập để người quản trị tải lại danh mục.
-  Có thể tải về file TXT các tài khoản chưa bán theo format sản phẩm, hoặc xóa toàn bộ
-  tồn chưa bán của một sản phẩm. Tài khoản đã bán và lịch sử đơn được giữ lại.
+  File TXT tải về giữ thứ tự của các trường có dữ liệu theo format sản phẩm và bỏ các trường trống.
+  Khi dùng file đã tải để nhập lại, thêm dấu `|` vào đúng vị trí các trường trống theo format.
+  Có thể xóa toàn bộ tồn chưa bán của một sản phẩm. Tài khoản đã bán và lịch sử đơn được giữ lại.
 - Giao dịch: hiển thị toàn bộ lịch sử nạp tiền, gồm giao dịch ngân hàng và yêu cầu
   chưa thanh toán. Bốn chỉ số tổng hợp gồm tổng tiền đã nạp, số giao dịch thành công,
   cần đối soát và hết hạn. Bộ lọc có Tất cả, Thành công, Cần đối soát, Hết hạn,

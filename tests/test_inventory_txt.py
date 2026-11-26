@@ -4,7 +4,7 @@ from dataclasses import asdict
 from app.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT, render_accounts
 from app.inventory.models import InventoryAccount
-from app.inventory.txt import MAX_IMPORT_ACCOUNTS, MAX_TXT_BYTES, parse_inventory
+from app.inventory.txt import iter_inventory, parse_inventory
 
 HOTMAIL_FORMAT = 'Email|Password|RefreshToken|ClientId|EmailRecovery|PasswordRecovery'
 
@@ -100,12 +100,8 @@ class TxtInventoryTests(unittest.TestCase):
             self.assertIn('Dòng 2:', str(error.exception))
             self.assertNotIn('SECRET_PASSWORD', str(error.exception))
 
-    def test_size_and_account_count_limits(self):
-        with self.assertRaises(ShopError):
-            parse_inventory(b'x' * (MAX_TXT_BYTES + 1), 'Email')
-        self.assertEqual(
-            len(parse_inventory(b'mail@example.com\n' * MAX_IMPORT_ACCOUNTS, 'Email')),
-            MAX_IMPORT_ACCOUNTS,
-        )
-        with self.assertRaises(ShopError):
-            parse_inventory(b'mail@example.com\n' * (MAX_IMPORT_ACCOUNTS + 1), 'Email')
+    def test_import_iterator_yields_rows_before_a_later_parse_error(self):
+        rows = iter_inventory(b'mail@example.com|pw\nmissing-delimiter', 'Email|Password')
+        self.assertEqual(next(rows).email, 'mail@example.com')
+        with self.assertRaisesRegex(ShopError, 'Dòng 2:'):
+            next(rows)

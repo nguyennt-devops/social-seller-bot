@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -26,8 +27,10 @@ from app.identifiers import make_order_id, make_topup_reference
 from app.inventory.formats import (
     DEFAULT_PRODUCT_FORMAT,
     ProductFormatError,
+    format_fields,
     normalize_format,
     render_accounts,
+    validate_account_fields,
     validate_accounts,
 )
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
@@ -43,7 +46,11 @@ from app.payments.usdt_bep20 import (
 from app.storage.migrations import SchemaMigrations
 from app.storage.reconciliation import OPEN_ISSUE
 from app.storage.restocks import enqueue_restock
-from app.storage.settings import resolve_payment_settings
+from app.storage.settings import (
+    DEFAULT_INVENTORY_IMPORT_MAX_MB,
+    INVENTORY_IMPORT_MAX_MB_KEY,
+    resolve_payment_settings,
+)
 from app.storage.usdt import apply_usdt_transfers
 
 
@@ -351,7 +358,7 @@ class Database:
     async def add_inventory(
         self,
         product_id: int,
-        rows: list[InventoryAccount],
+        rows: Iterable[InventoryAccount],
         *,
         expected_format: str | None = None,
         announce_restock: bool = False,
@@ -371,29 +378,34 @@ class Database:
                     'format_changed',
                     409,
                 )
-            try:
-                validate_accounts(
-                    product['format'],
-                    [dict(zip(INVENTORY_FIELDS, account.values())) for account in rows],
-                )
-            except ProductFormatError as error:
-                raise ShopError(str(error)) from error
-            added = 0
+            total = 0
+            product_type = product['product_type']
+
+            def parameters():
+                nonlocal total
+                selected = format_fields(product['format'])
+                for total, account in enumerate(rows, 1):
+                    values = account.values()
+                    validate_account_fields(selected, dict(zip(INVENTORY_FIELDS, values)), total)
+                    yield (product_id, product_type, *values)
+
             columns = ', '.join(INVENTORY_FIELDS)
             placeholders = ', '.join('?' for _ in INVENTORY_FIELDS)
-            for account in rows:
-                cursor = await connection.execute(
+            try:
+                cursor = await connection.executemany(
                     f"""
                     INSERT INTO inventory(product_id, product_type, {columns}) VALUES(?, ?, {placeholders})
                     ON CONFLICT DO NOTHING
-                """,
-                    (product_id, product['product_type'], *account.values()),
+                    """,
+                    parameters(),
                 )
-                added += cursor.rowcount
+            except ProductFormatError as error:
+                raise ShopError(str(error)) from error
+            added = cursor.rowcount
             if announce_restock:
                 await enqueue_restock(connection, product, added)
             await connection.commit()
-            return added, len(rows) - added
+            return added, total - added
 
     async def unsold_accounts(self, product_id: int) -> tuple[aiosqlite.Row, bytes]:
         async with self.connect() as connection:
@@ -413,7 +425,7 @@ class Database:
             if not rows:
                 raise ShopError('Chưa có tài khoản chưa bán để tải về.', 'empty_stock', 422)
             try:
-                return product, render_accounts(product['format'], rows)
+                return product, render_accounts(product['format'], rows, omit_empty=True)
             except ProductFormatError as error:
                 raise ShopError(
                     'Hàng chưa sẵn sàng. Vui lòng liên hệ hỗ trợ.', 'invalid_inventory', 409
@@ -458,6 +470,14 @@ class Database:
 
     async def payment_settings(self, configuration: Config) -> dict:
         return resolve_payment_settings(await self.get_settings(), configuration)
+
+    async def inventory_import_max_mb(self) -> int:
+        stored = await self.get_settings()
+        try:
+            limit = int(stored.get(INVENTORY_IMPORT_MAX_MB_KEY, ''))
+        except ValueError:
+            return DEFAULT_INVENTORY_IMPORT_MAX_MB
+        return limit if limit > 0 else DEFAULT_INVENTORY_IMPORT_MAX_MB
 
     async def set_bank_settings(self, updates: dict, current: dict):
         """Preserve issued receiving details before replacing the active bank settings."""

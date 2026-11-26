@@ -50,24 +50,35 @@ def normalize_format(value: str) -> str:
     return '|'.join(label.strip() for label in value.split('|'))
 
 
+def validate_account_fields(
+    selected: tuple[str, ...], account: Mapping[str, Any], number: int
+) -> None:
+    for field in selected:
+        cell = account[field]
+        if field == 'recovery_password' and cell is None:
+            continue
+        if not isinstance(cell, str) or any(char in cell for char in ('|', '\n', '\r', '\x00')):
+            raise ProductFormatError(
+                f'Dòng {number}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.'
+            )
+
+
 def validate_accounts(value: str, accounts: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
     selected = format_fields(value)
     for number, account in enumerate(accounts, 1):
-        for field in selected:
-            cell = account[field]
-            if field == 'recovery_password' and cell is None:
-                continue
-            if not isinstance(cell, str) or any(char in cell for char in ('|', '\n', '\r', '\x00')):
-                raise ProductFormatError(
-                    f'Dòng {number}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.'
-                )
+        validate_account_fields(selected, account, number)
     return selected
 
 
-def render_accounts(value: str, accounts: Sequence[Mapping[str, Any]]) -> bytes:
+def render_accounts(
+    value: str, accounts: Sequence[Mapping[str, Any]], *, omit_empty: bool = False
+) -> bytes:
     selected = validate_accounts(value, accounts)
-    text = ''.join(
-        '|'.join(account[field] if account[field] is not None else '' for field in selected) + '\n'
-        for account in accounts
-    )
+    lines = []
+    for account in accounts:
+        fields = [account[field] or '' for field in selected]
+        if omit_empty:
+            fields = [field for field in fields if field]
+        lines.append('|'.join(fields) + '\n')
+    text = ''.join(lines)
     return text.encode('utf-8')

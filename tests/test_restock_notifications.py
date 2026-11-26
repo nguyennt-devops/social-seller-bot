@@ -104,7 +104,7 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
         text, markup = restock_message(delivery)
         self.assertIn('Hotmail &lt;Trust&gt; &amp; New', text)
         self.assertIn('Thêm: <b>1,001</b>', text)
-        self.assertIn('Tồn kho hiện tại: <b>1,002</b>', text)
+        self.assertIn('Tồn kho: <b>1,002</b>', text)
         self.assertIn('Giá: <b>120đ</b>', text)
         self.assertEqual(markup.inline_keyboard[0][0].text, '🛒 Mua ngay')
         self.assertEqual(markup.inline_keyboard[0][0].callback_data, f'quantity:{self.product_id}')

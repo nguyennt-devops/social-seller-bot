@@ -1,18 +1,22 @@
 """Read UTF-8, pipe-delimited stock using the product's delivery format."""
 
+from collections.abc import Iterator
+from io import StringIO
+
 from app.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT, ProductFormatError, format_fields
 from app.inventory.models import InventoryAccount, InventoryError
 
-MAX_TXT_BYTES = 2 * 1024 * 1024
-MAX_IMPORT_ACCOUNTS = 5000
-
 
 def parse_inventory(
-    content: bytes, product_format: str = DEFAULT_PRODUCT_FORMAT
+    content: bytes | bytearray, product_format: str = DEFAULT_PRODUCT_FORMAT
 ) -> list[InventoryAccount]:
-    if len(content) > MAX_TXT_BYTES:
-        raise ShopError('File TXT tối đa 2 MB.')
+    return list(iter_inventory(content, product_format))
+
+
+def iter_inventory(
+    content: bytes | bytearray, product_format: str = DEFAULT_PRODUCT_FORMAT
+) -> Iterator[InventoryAccount]:
     try:
         text = content.decode('utf-8-sig')
     except UnicodeDecodeError as error:
@@ -24,12 +28,12 @@ def parse_inventory(
     if not {'username', 'email'}.intersection(selected):
         raise ShopError('Format nhập kho cần có Username hoặc Email để nhận diện tài khoản.')
 
-    result = []
-    for number, line in enumerate(text.split('\n'), 1):
-        line = line.removesuffix('\r')
+    has_accounts = False
+    for number, line in enumerate(StringIO(text), 1):
+        line = line.removesuffix('\n').removesuffix('\r')
         if not line.strip():
             continue
-        values = line.split('|')
+        values = line.split('|', len(selected))
         if len(values) != len(selected):
             raise ShopError(
                 f'Dòng {number}: cần đủ {len(selected)} trường theo format sản phẩm, '
@@ -47,11 +51,10 @@ def parse_inventory(
         fields = dict(zip(selected, values))
         recovery_password = fields.pop('recovery_password', '') or None
         try:
-            result.append(InventoryAccount(**fields, recovery_password=recovery_password))
+            account = InventoryAccount(**fields, recovery_password=recovery_password)
         except InventoryError as error:
             raise ShopError(f'Dòng {number}: {error}') from error
-        if len(result) > MAX_IMPORT_ACCOUNTS:
-            raise ShopError('Mỗi lần nhập tối đa 5.000 tài khoản.')
-    if not result:
+        has_accounts = True
+        yield account
+    if not has_accounts:
         raise ShopError('File không có tài khoản để nhập.')
-    return result

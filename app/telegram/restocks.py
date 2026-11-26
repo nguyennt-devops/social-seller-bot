@@ -28,7 +28,7 @@ def restock_message(delivery: RestockDelivery) -> tuple[str, InlineKeyboardMarku
     with using_language(delivery.language):
         text = translate(
             '📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n'
-            '📦 Tồn kho hiện tại: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>',
+            '📦 Tồn kho: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>',
             p0=escape(delivery.product_name),
             p1=f'{delivery.added_quantity:,}',
             p2=f'{delivery.stock_quantity:,}',

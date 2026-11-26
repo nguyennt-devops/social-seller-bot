@@ -12,6 +12,7 @@ from app.inventory.models import INVENTORY_FIELDS
 from app.storage.announcements import initialize_announcement_schema
 from app.storage.restocks import initialize_restock_schema
 from app.storage.schema import BASE_SCHEMA_SQL, INVENTORY_CREATE_SQL, INVENTORY_INDEX_SQL
+from app.storage.settings import DEFAULT_INVENTORY_IMPORT_MAX_MB, INVENTORY_IMPORT_MAX_MB_KEY
 
 if TYPE_CHECKING:
     from app.storage.database import Database
@@ -78,9 +79,13 @@ class SchemaMigrations:
                 updated_at INTEGER NOT NULL
             )"""
         )
-        await connection.execute(
-            "INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES('usdt_vnd_rate', '26000', ?)",
-            (int(time.time()),),
+        stamp = int(time.time())
+        await connection.executemany(
+            'INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES(?, ?, ?)',
+            (
+                ('usdt_vnd_rate', '26000', stamp),
+                (INVENTORY_IMPORT_MAX_MB_KEY, str(DEFAULT_INVENTORY_IMPORT_MAX_MB), stamp),
+            ),
         )
 
     async def _init_product_and_inventory_columns(self, connection: aiosqlite.Connection):

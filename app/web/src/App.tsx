@@ -981,10 +981,11 @@ export default function App() {
           }}
         />
       )}
-      {modal?.type === "import" && (
+      {modal?.type === "import" && data && (
         <ImportForm
           products={modal.products}
           selected={modal.product}
+          maxFileMb={data.overview.settings.inventory_import_max_mb}
           save={importStock}
           close={() => setModal(undefined)}
         />
