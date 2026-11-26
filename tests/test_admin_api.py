@@ -238,7 +238,16 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_visibility_and_product_details_can_be_updated_independently(self):
         path = f'/api/admin/products/{self.product_id}'
+        async with self.database.connect() as connection:
+            await connection.execute(
+                'UPDATE products SET cookie=? WHERE id=?', ('sample-cookie', self.product_id)
+            )
+            await connection.commit()
         original = dict(await self.database.product(self.product_id))
+        self.assertEqual(original.pop('cookie'), 'sample-cookie')
+        response = await self.client.get('/api/admin/products', headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['items'], [original])
 
         response = await self.client.patch(path, headers=self.auth, json={'active': False})
         self.assertEqual(response.status_code, 200, response.text)

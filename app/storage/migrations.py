@@ -40,7 +40,7 @@ class SchemaMigrations:
             await self._init_topup_methods(connection)
             await self._init_settings(connection)
             await self._init_product_formats(connection)
-            await self._init_product_types(connection)
+            await self._init_product_and_inventory_columns(connection)
             await self._init_order_ids(connection)
             await self.database._init_api_keys(connection)
             await initialize_restock_schema(connection)
@@ -83,7 +83,7 @@ class SchemaMigrations:
             (int(time.time()),),
         )
 
-    async def _init_product_types(self, connection: aiosqlite.Connection):
+    async def _init_product_and_inventory_columns(self, connection: aiosqlite.Connection):
         product_columns = {
             row['name']
             for row in await (await connection.execute('PRAGMA table_info(products)')).fetchall()
@@ -94,6 +94,8 @@ class SchemaMigrations:
             )
         if 'deleted_at' not in product_columns:
             await connection.execute('ALTER TABLE products ADD COLUMN deleted_at INTEGER')
+        if 'cookie' not in product_columns:
+            await connection.execute('ALTER TABLE products ADD COLUMN cookie TEXT')
         inventory_columns = {
             row['name']
             for row in await (await connection.execute('PRAGMA table_info(inventory)')).fetchall()

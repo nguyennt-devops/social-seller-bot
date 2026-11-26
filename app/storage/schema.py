@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS products (
     price INTEGER NOT NULL CHECK(price > 0),
     active INTEGER NOT NULL DEFAULT 1,
     deleted_at INTEGER,
-    product_type TEXT NOT NULL DEFAULT 'default'
+    product_type TEXT NOT NULL DEFAULT 'default',
+    cookie TEXT
 );
 CREATE TABLE IF NOT EXISTS telegram_ui_pages (
     user_id INTEGER NOT NULL REFERENCES users(user_id),

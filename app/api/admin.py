@@ -236,21 +236,26 @@ def create_admin_router(
         )
         return await database.payment_settings(configuration)
 
+    def product_response(row):
+        product = dict(row)
+        product.pop('cookie', None)
+        return product
+
     @router.get('/api/admin/products')
     async def products(admin_id: int = Depends(authenticate)):
-        return {'items': [dict(row) for row in await database.products(False, limit=-1)]}
+        return {'items': [product_response(row) for row in await database.products(False, limit=-1)]}
 
     @router.post('/api/admin/products', status_code=201)
     async def create_product(body: NewProduct, admin_id: int = Depends(authenticate)):
         product_id = await database.add_product(**body.model_dump())
-        return dict(await database.product(product_id))
+        return product_response(await database.product(product_id))
 
     @router.patch('/api/admin/products/{product_id}')
     async def update_product(
         product_id: int, body: ProductChanges, admin_id: int = Depends(authenticate)
     ):
         await database.set_product(product_id, **body.model_dump(exclude_unset=True))
-        return dict(await database.product(product_id))
+        return product_response(await database.product(product_id))
 
     @router.delete('/api/admin/products/{product_id}', status_code=204)
     async def delete_product(product_id: int, admin_id: int = Depends(authenticate)):
