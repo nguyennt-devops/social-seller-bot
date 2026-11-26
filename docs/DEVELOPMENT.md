@@ -156,3 +156,23 @@ Webhook trùng không được cộng tiền lần nữa. Mã nạp mới có h�
 Đường dẫn mặc định của `.env`, database và khóa mã hóa được tính từ thư mục gốc dự án trong `app/config.py`. Refactor hoặc chuyển module không được làm bot tạo database hay khóa mới ở một thư mục khác.
 
 Database thật, `.env`, khóa `.api-key` và các bản sao lưu không thuộc mã nguồn. Khi sao lưu hoặc chuyển server, luôn giữ database cùng khóa mã hóa. Các bước migration cũ vẫn cần để khôi phục và nâng cấp dữ liệu từ bản sao lưu.
+
+## Đồng bộ SQLite từ PIKAMC
+
+Đặt `scripts/sync_shop_db.py` trên hosting. Tạo bản sao từ thư mục gốc nhìn thấy qua SFTP, nơi có `shopmail.db`. Dùng `--db` nếu `DB_PATH` của hosting trỏ tới vị trí khác.
+
+```sh
+python scripts/sync_shop_db.py snapshot
+```
+
+Tác vụ tạo `backups/local-sync/shopmail.db` bằng SQLite Backup API trong khi bot chạy. Có thể chạy tác vụ theo lịch nếu hosting cho chạy lệnh Python định kỳ. [SQLite Backup API](https://www.sqlite.org/backup.html)
+
+Từ root dự án trên Windows, chạy lệnh sau với username SFTP trên panel và đăng nhập qua OpenSSH trong terminal.
+
+```powershell
+python scripts/sync_shop_db.py pull USERNAME_SFTP
+```
+
+Lệnh in đường dẫn tới bản sao mới trong `.runtime/dev-snapshots/`. Đặt `DB_PATH` trong `.env` local theo đường dẫn đó. Script ghép DB với `shopmail.api-key` gốc đã có ở root local. Dùng `--key` nếu file khóa ở vị trí khác. Chạy bot local với token bot dành cho phát triển.
+
+Nếu hosting chỉ có SFTP và DB nằm tại `/shopmail.db`, chạy `pull USERNAME_SFTP --live`. Script kiểm tra dấu hiệu SQLite đang ghi và chỉ giữ bản local khi hai lần tải về cho nội dung giống nhau. Dùng bản sao do lệnh `snapshot` tạo nếu hosting ghi liên tục.

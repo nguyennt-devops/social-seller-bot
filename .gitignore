@@ -12,6 +12,7 @@
 .api-key-*.tmp
 data/
 backups/
+/production/
 __pycache__/
 .venv/
 .runtime/
