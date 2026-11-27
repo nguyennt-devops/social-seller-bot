@@ -101,11 +101,6 @@ export default function SettingsView({
       </div>
       <BankSettingsPanel settings={overview.settings} save={saveBankSettings} />
       <UsdtSettingsPanel settings={overview.settings} save={saveUsdtSettings} />
-      <p className="settings-note">
-        Thông tin nhận nạp được lưu và áp dụng ngay trên bot. Token bot và khóa
-        webhook vẫn được quản lý qua cấu hình dịch vụ, không hiển thị trên trang
-        này.
-      </p>
     </>
   );
 }

@@ -1204,12 +1204,6 @@ tr:last-child td {
   overflow-wrap: anywhere;
   text-align: right;
 }
-.settings-note {
-  margin-top: 20px;
-  font-size: 11px;
-  color: #8a9992;
-  line-height: 1.9;
-}
 dialog {
   border: 1px solid var(--line);
   border-radius: 17px;

@@ -101,9 +101,9 @@
   }
   .row-actions {
     width: 100%;
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+    gap: 8px;
   }
   .row-actions .icon-button,
   .payment-actions .button {
@@ -127,6 +127,13 @@
     background: var(--red-pale);
     color: var(--red);
     border-color: #efd2d0;
+  }
+  .row-actions .icon-button > svg {
+    flex-shrink: 0;
+  }
+  .row-actions .action-label {
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
   .payment-actions .button {
     background: var(--green);
@@ -436,9 +443,6 @@
     flex: 1;
     min-width: 0;
     font-size: 13px;
-  }
-  .settings-note {
-    font-size: 12px;
   }
   .page-footer {
     font-size: 10px;

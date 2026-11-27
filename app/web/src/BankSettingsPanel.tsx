@@ -156,15 +156,12 @@ export default function BankSettingsPanel({
                   </div>
                 ))}
               </div>
-              <p className="bank-settings-hint">
-                Mã ngân hàng phải trùng với mã giao dịch Pay2S để tạo QR và đối
-                soát đúng tài khoản.
-              </p>
-              <p className="bank-settings-hint">
-                {settings.pay2s_enabled
-                  ? "Tự động xác nhận qua Pay2S khi tài khoản nhận đã được kết nối trên Pay2S."
-                  : "Giao dịch được quản trị viên đối soát và duyệt thủ công."}
-              </p>
+              {settings.pay2s_enabled && (
+                <p className="bank-settings-hint">
+                  Tự động xác nhận qua Pay2S khi tài khoản nhận đã được kết nối
+                  trên Pay2S.
+                </p>
+              )}
               <label className="switch-label" htmlFor="bank-topups-enabled">
                 <span>
                   <strong>Cho phép nạp ngân hàng</strong>

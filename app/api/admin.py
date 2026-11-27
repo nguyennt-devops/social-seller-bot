@@ -248,7 +248,9 @@ def create_admin_router(
 
     @router.get('/api/admin/products')
     async def products(admin_id: int = Depends(authenticate)):
-        return {'items': [product_response(row) for row in await database.products(False, limit=-1)]}
+        return {
+            'items': [product_response(row) for row in await database.products(False, limit=-1)]
+        }
 
     @router.post('/api/admin/products', status_code=201)
     async def create_product(body: NewProduct, admin_id: int = Depends(authenticate)):

@@ -327,6 +327,27 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
   const productRow = page
     .getByRole("row")
     .filter({ hasText: "Hotmail · Full access" });
+  if ((page.viewportSize()?.width ?? Infinity) <= 767) {
+    const actions = productRow.locator(".row-actions");
+    await expect(actions).toBeVisible();
+    const layout = await actions.evaluate((element) => {
+      const buttons = [...element.querySelectorAll("button")];
+      const rows = new Set(buttons.map((button) => button.offsetTop));
+      const labelsFit = buttons.every((button) => {
+        const label = button.querySelector(".action-label")!;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return (
+          range.getClientRects().length === 1 &&
+          button.scrollWidth <= button.clientWidth + 1 &&
+          button.getBoundingClientRect().height >= 44
+        );
+      });
+      return { rows: rows.size, labelsFit };
+    });
+    expect(layout.rows).toBeGreaterThan(1);
+    expect(layout.labelsFit).toBe(true);
+  }
   await productRow
     .getByRole("button", { name: "Ẩn sản phẩm Hotmail · Full access" })
     .click();
