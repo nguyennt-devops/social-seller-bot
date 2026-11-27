@@ -161,6 +161,13 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.dp.feed_update(self.bot, Update(update_id=self.counter, message=message))
         return message
 
+    async def test_unknown_command_replies_in_the_users_language(self):
+        await self.message('/unknown')
+        self.assertEqual(self.session.messages[-1].text, 'Lệnh không tồn tại.')
+        await self.database.set_language(1, 'en')
+        await self.message('/unknown')
+        self.assertEqual(self.session.messages[-1].text, 'Unknown command.')
+
     async def callback(self, data, user_id=1, source=None):
         self.counter += 1
         message = source or Message(
@@ -263,73 +270,19 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(count[0], 1)
         self.assertEqual(await self.database.history(1), [])
 
-    async def test_new_page_deletes_previous_menu_before_sending(self):
+    async def test_navigation_preserves_previous_menu_and_user_input(self):
         await self.message('/start')
         previous = self.session.messages[-1]
-        before = len(self.session.calls)
-        incoming = await self.message('/balance')
-        calls = self.session.calls[before:]
-        self.assertIsInstance(calls[0], DeleteMessage)
-        self.assertEqual(calls[0].message_id, previous.message_id)
-        self.assertIsInstance(calls[1], DeleteMessage)
-        self.assertEqual(calls[1].message_id, incoming.message_id)
-        self.assertIsInstance(calls[2], SendMessage)
-        self.assertEqual(await self.database.ui_pages(1), [self.session.messages[-1].message_id])
-        await self.callback('menu:language', source=self.session.messages[-1])
-        self.assertEqual(await self.database.ui_pages(1), [self.session.messages[-1].message_id])
-
-    async def test_cleanup_survives_restart_and_is_isolated_per_user(self):
-        await self.message('/start')
-        old = self.session.messages[-1]
-        await self.message('/start', user_id=2)
-        other = self.session.messages[-1]
-        await self.dp.storage.close()
-        self.database = Database(self.database.path)
-        await self.database.initialize()
-        self.shop = Shop(self.configuration, self.database)
-        self.dp = self.shop.dispatcher()
-        before = len(self.session.calls)
-        incoming = await self.message('/balance')
-        deleted = [call for call in self.session.calls[before:] if isinstance(call, DeleteMessage)]
-        self.assertEqual(
-            [(call.chat_id, call.message_id) for call in deleted],
-            [(1, old.message_id), (1, incoming.message_id)],
-        )
-        self.assertEqual(await self.database.ui_pages(2), [other.message_id])
-
-    async def test_processed_commands_quantities_and_amounts_are_deleted(self):
-        command = await self.message('/start')
-        product_id = await self.database.add_product('Mail', '', 100, format='Email')
-        await self.database.add_inventory(
-            product_id,
-            [InventoryAccount(email=f'customer{index}@example.com') for index in range(5)],
-        )
-        await self.callback(f'quantity:{product_id}')
-        quantity = await self.message('5')
-        self.assertIn('Số lượng: 5', self.last_text())
-        await self.callback(f'quantity:{product_id}')
-        invalid = await self.message('abc')
-        self.assertIn('Nhập số lượng', self.last_text())
-        self.shop.configuration = replace(self.configuration, manual_topups_enabled=True)
-        await self.callback('topup:custom')
-        amount = await self.message('20000')
-        self.assertEqual((await self.database.topups(1))[0]['amount'], 20000)
-        deleted = {
-            call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
-        }
-        self.assertTrue(
-            {command.message_id, quantity.message_id, invalid.message_id, amount.message_id}
-            <= deleted
-        )
-
-    async def test_input_delete_failure_is_retried_without_losing_the_response(self):
-        self.session.fail_next_delete = 'offline'
-        command = await self.message('/start')
-        self.assertIn('Social Account Store', self.last_text())
-        self.assertIn(command.message_id, await self.database.ui_pages(1))
         await self.message('/balance')
         self.assertIn('Số Dư Của Bạn', self.last_text())
-        self.assertNotIn(command.message_id, await self.database.ui_pages(1))
+        await self.callback('menu:language', source=previous)
+        self.assertIn('Choose language', self.last_text())
+        self.assertFalse(
+            any(
+                isinstance(call, (DeleteMessage, EditMessageReplyMarkup))
+                for call in self.session.calls
+            )
+        )
 
     async def test_order_documents_are_preserved_even_when_using_their_back_button(self):
         await self.message('/start')
@@ -346,7 +299,6 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.callback(checkout, source=confirmation)
         receipt = self.session.messages[-1]
         self.assertIsNotNone(receipt.document)
-        self.assertEqual(await self.database.ui_pages(1), [])
         before = len(self.session.calls)
         await self.callback('menu:home', source=receipt)
         await self.message('/balance')
@@ -366,60 +318,12 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(downloaded.message_id, deleted)
         self.assertEqual(len(await self.database.history(1)), 1)
 
-    async def test_undeletable_menu_loses_buttons_and_network_failure_is_retried(self):
-        await self.message('/start')
-        old = self.session.messages[-1]
-        self.session.fail_next_delete = "message can't be deleted"
-        await self.message('/balance')
-        edits = [call for call in self.session.calls if isinstance(call, EditMessageReplyMarkup)]
-        self.assertEqual(edits[-1].message_id, old.message_id)
-        self.assertIsNone(edits[-1].reply_markup)
-        self.assertNotIn(old.message_id, await self.database.ui_pages(1))
-        previous = self.session.messages[-1]
-        self.session.fail_next_delete = 'offline'
-        await self.message('/start')
-        self.assertIn(previous.message_id, await self.database.ui_pages(1))
-        await self.message('/balance')
-        self.assertNotIn(previous.message_id, await self.database.ui_pages(1))
-
-    async def test_old_untracked_menu_is_deleted_when_clicked(self):
-        await self.message('/start')
-        source = self.session.messages[-1].model_copy(update={'message_id': 9999})
-        await self.callback('menu:balance', source=source)
-        deleted = [
-            call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
-        ]
-        self.assertIn(9999, deleted)
-
-    @patch('app.telegram.handlers.payments.generate_bank_qr', new_callable=AsyncMock)
-    async def test_topup_qr_is_deleted_on_navigation(self, generate_qr):
-        generate_qr.return_value = b'fake-png'
-        self.shop.configuration = replace(
-            self.configuration,
-            manual_topups_enabled=True,
-            bank_name='ACB',
-            bank_account='123',
-            bank_owner='SHOP',
-        )
-        await self.callback('topup:10000')
-        photo = self.session.messages[-1]
-        self.assertIn(photo.message_id, await self.database.ui_pages(1))
-        await self.message('/start')
-        deleted = [
-            call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
-        ]
-        self.assertIn(photo.message_id, deleted)
-
-    async def test_admin_key_page_is_removed_on_next_navigation(self):
+    async def test_admin_navigation_keeps_key_message_until_its_deadline(self):
         await self.message('/admin', user_id=999)
-        pages = await self.database.ui_pages(999)
-        self.assertEqual(len(pages), 1)
+        scheduled = await self.database.expiring_messages(2**40)
         await self.message('/products', user_id=999)
-        deleted = [
-            call.message_id for call in self.session.calls if isinstance(call, DeleteMessage)
-        ]
-        self.assertTrue(set(pages) <= set(deleted))
-        self.assertNotIn('sk_', self.last_text())
+        self.assertFalse(any(isinstance(call, DeleteMessage) for call in self.session.calls))
+        self.assertEqual(await self.database.expiring_messages(2**40), scheduled)
 
     async def test_admin_returns_key_only_to_admin_in_private_chat(self):
         await self.message('/admin', user_id=1)
@@ -1010,84 +914,20 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.database.user(1))['balance'], 0)
         self.assertEqual(await self.database.history(1), [])
 
-    async def test_bank_topup_text_is_deleted_at_deadline_after_restart(self):
+    async def test_topup_message_is_kept_after_expiry_and_legacy_queue_is_ignored(self):
         self.shop.configuration = replace(self.configuration, manual_topups_enabled=True)
         await self.callback('topup:10000')
         message = self.session.messages[-1]
         topup = (await self.database.topups(1))[0]
-        scheduled = await self.database.expiring_messages(2**40)
-        self.assertEqual(len(scheduled), 1)
-        self.assertEqual(scheduled[0]['message_id'], message.message_id)
-        self.assertEqual(scheduled[0]['delete_at'], topup['expires_at'])
-        restarted = Database(self.database.path)
-        expiry = MessageExpiry(restarted)
-        before = len(self.session.calls)
-        await expiry.delete_due(self.bot, topup['expires_at'] - 1)
-        self.assertEqual(len(self.session.calls), before)
-        await expiry.delete_due(self.bot, topup['expires_at'])
-        self.assertTrue(
-            any(
-                isinstance(call, DeleteMessage) and call.message_id == message.message_id
-                for call in self.session.calls[before:]
-            )
-        )
-        self.assertEqual(await restarted.expiring_messages(2**40), [])
-        self.assertEqual(await restarted.ui_pages(1), [])
-        self.assertEqual((await restarted.topups(1))[0]['id'], topup['id'])
-
-    @patch(
-        'app.telegram.handlers.payments.generate_bank_qr',
-        new_callable=AsyncMock,
-        return_value=b'png',
-    )
-    async def test_bank_topup_photo_is_scheduled_at_original_deadline(self, generate_qr):
-        self.shop.configuration = replace(
-            self.configuration,
-            manual_topups_enabled=True,
-            bank_name='ACB',
-            bank_account='0012345',
-            bank_owner='SHOP',
-        )
-        await self.callback('topup:10000')
-        original = (await self.database.topups(1))[0]
-        with patch(
-            'app.telegram.handlers.payments.time.time', return_value=original['created_at'] + 60
-        ):
-            await self.callback('topup:10000')
-        messages = [call for call in self.session.calls if isinstance(call, SendPhoto)]
-        self.assertEqual(len(messages), 2)
-        scheduled = await self.database.expiring_messages(2**40)
-        self.assertEqual(len(scheduled), 2)
-        self.assertEqual({row['delete_at'] for row in scheduled}, {original['expires_at']})
-        self.assertEqual(len(await self.database.topups(1)), 1)
-
-    @patch(
-        'app.telegram.handlers.payments.generate_usdt_qr',
-        new_callable=AsyncMock,
-        return_value=b'png',
-    )
-    async def test_usdt_topup_photo_expires_and_delete_failure_is_retried(self, generate_qr):
-        self.shop.configuration = replace(
-            self.configuration,
-            usdt_bep20_enabled=True,
-            usdt_bep20_wallet='0x' + '1' * 40,
-        )
-        await self.callback('topup_usdt:10000')
-        message = self.session.messages[-1]
-        self.assertIn('USDT BEP-20', message.caption)
-        topup = (await self.database.topups(1))[0]
-        scheduled = (await self.database.expiring_messages(2**40))[0]
-        self.assertEqual(scheduled['message_id'], message.message_id)
-        self.assertEqual(scheduled['delete_at'], topup['expires_at'])
-        self.session.fail_next_delete = 'offline'
-        await self.shop.admin.expiry.delete_due(self.bot, topup['expires_at'])
-        pending = await self.database.expiring_messages(2**40)
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]['delete_at'], topup['expires_at'] + 5)
-        await self.shop.admin.expiry.delete_due(self.bot, topup['expires_at'] + 5)
         self.assertEqual(await self.database.expiring_messages(2**40), [])
-        self.assertEqual((await self.database.user(1))['balance'], 0)
-        self.assertEqual((await self.database.topups(1))[0]['id'], topup['id'])
+        await self.database.schedule_message_deletion(1, message.message_id, topup['expires_at'])
+        await self.message('/start')
+        restarted = Database(self.database.path)
+        expiry = MessageExpiry(restarted, self.configuration.admin_ids)
+        await expiry.delete_due(self.bot, topup['expires_at'])
+        self.assertFalse(any(isinstance(call, DeleteMessage) for call in self.session.calls))
+        self.assertEqual(await restarted.expiring_messages(2**40), [])
+        self.assertEqual((await restarted.topups(1))[0]['id'], topup['id'])
 
     async def test_cancel_clears_quantity_and_bare_numbers_do_not_topup(self):
         await self.message('/start')
@@ -1270,9 +1110,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertLessEqual(abs(deadline - int(time.time()) - 60), 1)
         await self.shop.admin.expiry.delete_due(self.bot, deadline - 1)
-        self.assertIn(key_message.message_id, await self.database.ui_pages(999))
         await self.shop.admin.expiry.delete_due(self.bot, deadline)
-        self.assertEqual(await self.database.ui_pages(999), [])
         self.assertEqual(await self.database.expiring_messages(2**40), [])
         self.assertTrue(
             any(
@@ -1285,7 +1123,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.message('/admin', user_id=999)
         restarted_database = Database(self.database.path)
         await restarted_database.initialize()
-        expiry = MessageExpiry(restarted_database)
+        expiry = MessageExpiry(restarted_database, self.configuration.admin_ids)
         self.session.fail_next_delete = 'message to delete not found'
         await expiry.delete_due(self.bot, 2**40)
         self.assertEqual(await restarted_database.expiring_messages(2**40), [])

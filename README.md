@@ -87,12 +87,7 @@ Các giới hạn này giảm tải, chưa phải cam kết hiệu năng của m
 
 Bot lưu đơn trước khi gửi file; nếu Telegram gửi file lỗi hoặc bot dừng giữa chừng, dùng `/history` để lấy lại cùng đơn. Chỉ chủ đơn được tải hàng. Bot chỉ xử lý chat riêng.
 
-Khi mở trang mới, bot dọn các tin nhắn menu, hướng dẫn, ví và QR nạp tiền trước đó,
-đồng thời xóa input của người dùng (lệnh, số lượng, số tiền hoặc file nhập kho) sau khi
-đã đọc/xử lý để trả lời. Bot giữ lại tin nhắn giao đơn hàng và file TXT đã mua. Danh sách trang tạm được lưu trong
-database nên vẫn dọn tiếp sau khi khởi động lại. Các bảng cũ chưa được ghi nhận trước bản
-cập nhật này sẽ được dọn khi người dùng bấm lại vào chúng. Nếu Telegram không cho xóa
-một tin nhắn cũ, bot gỡ các nút của tin nhắn đó khi có thể và vẫn mở trang mới.
+Lệnh, tin nhắn menu, QR nạp tiền và file giao hàng vẫn hiển thị trong lịch sử chat.
 
 Mã đơn hiển thị dạng `ORD-YYYYMMDD-XXXX`, ví dụ `ORD-20260928-63AB`. Ngày theo múi giờ Việt Nam (UTC+7), hậu tố gồm 4 chữ in hoa và số ngẫu nhiên, có kiểm tra trùng. Mã được lưu cố định cùng đơn; bấm lại cùng phiếu xác nhận Telegram trả cùng mã. Mỗi lần gọi API buy thành công tạo đơn mới. Khi khởi động lại, đơn cũ chưa có mã được bổ sung theo ngày mua ban đầu, giữ ID và liên kết tài khoản đã giao.
 

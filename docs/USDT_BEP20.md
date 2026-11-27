@@ -5,9 +5,7 @@
 1. Yêu cầu nạp mới hết hạn sau 5 phút, áp dụng cho ngân hàng và USDT BEP-20/BSC.
    Lưu số VND được cộng, tỷ giá và ví nhận tại thời điểm tạo yêu cầu.
    Yêu cầu đã phát hành giữ nguyên `expires_at` đã lưu; mở lại không gia hạn.
-   Tin nhắn thông tin nạp (ảnh QR hoặc văn bản) được lên lịch xóa theo đúng
-   `expires_at` cho cả ngân hàng và USDT. Lịch lưu trong database, được xử lý
-   sau restart và thử lại nếu Telegram tạm lỗi; lịch sử nạp vẫn được giữ.
+   Tin nhắn thông tin nạp vẫn hiển thị trong chat sau khi yêu cầu hết hạn.
 2. Tính USDT bằng số nguyên, làm tròn lên đến 3 chữ số thập phân. Nếu trùng số
    tiền đang giữ, tăng từng 0,001 USDT, tối đa thêm 0,999 USDT (1.000 mức tiền
    ứng viên cho mỗi số tiền gốc). Ví dụ: `10.000`, `10.001`, `10.002` USDT.

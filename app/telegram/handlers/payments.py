@@ -155,15 +155,12 @@ class PaymentHandlers(HandlerGroup):
         await state.clear()
 
     async def _send_topup_information(
-        self, event, caption: str, expires_at: int, photo: BufferedInputFile | None = None
+        self, event, caption: str, photo: BufferedInputFile | None = None
     ) -> None:
         if photo is not None:
-            message = await send_photo_page(event, photo, caption=caption, reply_markup=back_menu())
+            await send_photo_page(event, photo, caption=caption, reply_markup=back_menu())
         else:
-            message = await send_page(event, caption, reply_markup=back_menu())
-        await self.database.schedule_message_deletion(
-            message.chat.id, message.message_id, expires_at
-        )
+            await send_page(event, caption, reply_markup=back_menu())
 
     async def create_topup(self, event, amount, method: str = 'bank'):
         payment_configuration = await self.database.payment_settings(self.configuration)
@@ -210,7 +207,6 @@ class PaymentHandlers(HandlerGroup):
             await self._send_topup_information(
                 event,
                 caption,
-                row['expires_at'],
                 BufferedInputFile(image, filename=f'usdt-{reference}.png'),
             )
             return
@@ -292,11 +288,10 @@ class PaymentHandlers(HandlerGroup):
             await self._send_topup_information(
                 event,
                 caption,
-                row['expires_at'],
                 BufferedInputFile(image, filename=f'nap-{reference}.png'),
             )
         else:
-            await self._send_topup_information(event, caption, row['expires_at'])
+            await self._send_topup_information(event, caption)
 
     async def topup_history(self, call: CallbackQuery):
         page = int(callback_data(call).split(':')[1])

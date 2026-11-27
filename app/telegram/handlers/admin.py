@@ -18,7 +18,7 @@ from app.telegram.ui import bot_of, user_of
 class AdminHandlers(HandlerGroup):
     def __init__(self, context: BotContext):
         super().__init__(context)
-        self.expiry = MessageExpiry(self.database)
+        self.expiry = MessageExpiry(self.database, self.configuration.admin_ids)
 
     def require_admin(self, event):
         if user_of(event).id not in self.configuration.admin_ids:

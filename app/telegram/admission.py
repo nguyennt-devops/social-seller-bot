@@ -36,11 +36,8 @@ class OrderAdmissionMiddleware(BaseMiddleware):
                     # An alert leaves the in-flight order's page intact.
                     await answer_callback(call, translate(str(error)), show_alert=True)
                 else:
-                    message = await data['bot'].send_message(
+                    await data['bot'].send_message(
                         call.message.chat.id,
                         translate(str(error)) + support_footer(self.context.configuration),
                         reply_markup=back_menu(),
-                    )
-                    await self.context.database.remember_ui_page(
-                        call.from_user.id, message.message_id
                     )

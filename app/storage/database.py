@@ -188,24 +188,6 @@ class Database:
             )
             await connection.commit()
 
-    async def remember_ui_page(self, user_id: int, message_id: int):
-        async with self.connect() as connection:
-            await connection.execute(
-                'INSERT OR IGNORE INTO telegram_ui_pages(user_id, message_id) VALUES(?,?)',
-                (user_id, message_id),
-            )
-            await connection.commit()
-
-    async def ui_pages(self, user_id: int) -> list[int]:
-        async with self.connect() as connection:
-            rows = await (
-                await connection.execute(
-                    'SELECT message_id FROM telegram_ui_pages WHERE user_id=? ORDER BY message_id',
-                    (user_id,),
-                )
-            ).fetchall()
-            return [row['message_id'] for row in rows]
-
     async def schedule_message_deletion(self, chat_id: int, message_id: int, delete_at: int):
         async with self.connect() as connection:
             await connection.execute(
@@ -228,18 +210,6 @@ class Database:
             await connection.execute(
                 'DELETE FROM telegram_expiring_messages WHERE chat_id=? AND message_id=?',
                 (chat_id, message_id),
-            )
-            await connection.execute(
-                'DELETE FROM telegram_ui_pages WHERE user_id=? AND message_id=?',
-                (chat_id, message_id),
-            )
-            await connection.commit()
-
-    async def forget_ui_pages(self, user_id: int, message_ids: list[int]):
-        async with self.connect() as connection:
-            await connection.executemany(
-                'DELETE FROM telegram_ui_pages WHERE user_id=? AND message_id=?',
-                [(user_id, message_id) for message_id in message_ids],
             )
             await connection.commit()
 

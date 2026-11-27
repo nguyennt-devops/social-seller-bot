@@ -13,7 +13,7 @@ from app.storage.restocks import subscribe_customer
 from app.telegram.callbacks import answer_callback
 from app.telegram.commands import sync_chat_commands
 from app.telegram.context import BotContext
-from app.telegram.pages import PageSession, current_pages, send_page
+from app.telegram.pages import send_page
 from app.telegram.ui import back_menu, support_footer
 
 logger = logging.getLogger(__name__)
@@ -55,13 +55,11 @@ class PrivateShopMiddleware(BaseMiddleware):
         if not user or user.is_bot:
             return
         token = None
-        pages_token = None
         try:
             await self.database.ensure_user(user.id, user.username, user.full_name)
             await subscribe_customer(self.database, user.id)
             account = await self.database.user(user.id)
             token = current_language.set(account['language'])
-            pages_token = current_pages.set(PageSession(data['bot'], self.database, event))
             is_admin = user.id in self.admin_ids
             await self.sync_commands(data['bot'], message.chat.id, is_admin)
             result = await handler(event, data)
@@ -87,7 +85,5 @@ class PrivateShopMiddleware(BaseMiddleware):
                 reply_markup=back_menu(),
             )
         finally:
-            if pages_token is not None:
-                current_pages.reset(pages_token)
             if token is not None:
                 current_language.reset(token)

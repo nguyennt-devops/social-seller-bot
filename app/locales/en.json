@@ -1,4 +1,5 @@
 {
+  "Lệnh không tồn tại.": "Unknown command.",
   "📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n📦 Tồn kho: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>": "📦 <b>{p0}</b>\n➕ Added: <b>{p1}</b>\n📦 Current stock: <b>{p2}</b>\n💵 Price: <b>{p3} VND</b>",
   "🛒 Mua ngay": "🛒 Buy now",
   "<b>Ngân Hàng:</b> <b>{p0}</b>\n<b>STK:</b> <code>{p1}</code>\n<b>Chủ tài khoản:</b> <b>{p2}</b>\n": "<b>Bank:</b> <b>{p0}</b>\n<b>Account:</b> <code>{p1}</code>\n<b>Account holder:</b> <b>{p2}</b>\n",

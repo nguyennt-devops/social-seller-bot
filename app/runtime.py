@@ -29,7 +29,7 @@ async def start_services(bot: Bot, shop: Shop):
     async def notify_topup(user_id: int, amount: int, reference: str):
         user = await shop.database.user(user_id)
         with using_language(user['language'] if user else 'vi'):
-            message = await bot.send_message(
+            await bot.send_message(
                 user_id,
                 translate(
                     '✅ Nạp tiền thành công\nĐã cộng: <b>{p0}</b>\n'
@@ -38,7 +38,6 @@ async def start_services(bot: Bot, shop: Shop):
                     p1=reference,
                 ),
             )
-            await shop.database.remember_ui_page(user_id, message.message_id)
 
     usdt_watcher = UsdtBep20Watcher(
         shop.configuration,
@@ -63,13 +62,12 @@ async def start_services(bot: Bot, shop: Shop):
         user = await shop.database.user(user_id)
         with using_language(user['language'] if user else 'vi'):
             action = translate('đã được cộng ví') if approve else translate('đã bị từ chối')
-            message = await bot.send_message(
+            await bot.send_message(
                 user_id,
                 translate(
                     'Yêu cầu nạp {p0} ({p1}) {p2}.', p0=reference, p1=money(amount), p2=action
                 ),
             )
-            await shop.database.remember_ui_page(user_id, message.message_id)
 
     server = uvicorn.Server(
         uvicorn.Config(

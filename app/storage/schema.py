@@ -21,11 +21,6 @@ CREATE TABLE IF NOT EXISTS products (
     deleted_at INTEGER,
     product_type TEXT NOT NULL DEFAULT 'default'
 );
-CREATE TABLE IF NOT EXISTS telegram_ui_pages (
-    user_id INTEGER NOT NULL REFERENCES users(user_id),
-    message_id INTEGER NOT NULL,
-    PRIMARY KEY(user_id, message_id)
-);
 CREATE TABLE IF NOT EXISTS admin_web_sessions (
     session_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(user_id),

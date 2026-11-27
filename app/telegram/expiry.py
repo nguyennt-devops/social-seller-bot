@@ -13,13 +13,18 @@ logger = logging.getLogger(__name__)
 
 
 class MessageExpiry:
-    def __init__(self, database: Database):
+    def __init__(self, database: Database, admin_ids: frozenset[int]):
         self.database = database
+        self.admin_ids = admin_ids
         self.task: asyncio.Task | None = None
 
     async def delete_due(self, bot: Bot, now: int | None = None):
         now = int(time.time()) if now is None else now
         for row in await self.database.expiring_messages(now):
+            # Older versions also scheduled ordinary users' payment messages.
+            if row['chat_id'] not in self.admin_ids:
+                await self.database.forget_message_deletion(row['chat_id'], row['message_id'])
+                continue
             try:
                 await bot.delete_message(row['chat_id'], row['message_id'])
             except TelegramAPIError as error:
