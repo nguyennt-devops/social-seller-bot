@@ -21,6 +21,7 @@ FIELD_ALIASES = {
     'recoveryemail': 'email_recovery',
     'passwordrecovery': 'recovery_password',
     'recoverypassword': 'recovery_password',
+    'cookie': 'cookie',
 }
 
 
@@ -30,8 +31,8 @@ class ProductFormatError(ValueError):
 
 def format_fields(value: str) -> tuple[str, ...]:
     labels = value.split('|')
-    if not 1 <= len(labels) <= 9:
-        raise ProductFormatError('Format cần từ 1 đến 9 trường, cách nhau bằng dấu |.')
+    if not 1 <= len(labels) <= 10:
+        raise ProductFormatError('Format cần từ 1 đến 10 trường, cách nhau bằng dấu |.')
     result = []
     for label in labels:
         key = label.strip().replace('_', '').lower()
@@ -55,7 +56,7 @@ def validate_account_fields(
 ) -> None:
     for field in selected:
         cell = account[field]
-        if field == 'recovery_password' and cell is None:
+        if field in ('recovery_password', 'cookie') and cell is None:
             continue
         if not isinstance(cell, str) or any(char in cell for char in ('|', '\n', '\r', '\x00')):
             raise ProductFormatError(

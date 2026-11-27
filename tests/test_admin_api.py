@@ -239,6 +239,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_visibility_and_product_details_can_be_updated_independently(self):
         path = f'/api/admin/products/{self.product_id}'
         async with self.database.connect() as connection:
+            await connection.execute('ALTER TABLE products ADD COLUMN cookie TEXT')
             await connection.execute(
                 'UPDATE products SET cookie=? WHERE id=?', ('sample-cookie', self.product_id)
             )
@@ -288,6 +289,27 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret', overview.text)
         self.assertNotIn(self.configuration.bot_token, overview.text)
         self.assertNotIn(self.keys[999], overview.text)
+
+    async def test_product_format_accepts_cookie_and_preserves_it_in_txt(self):
+        path = f'/api/admin/products/{self.product_id}'
+        product_format = (
+            'Username|Password|TwoFA|Email|EmailPassword|RefreshToken|ClientId|EmailRecovery|Cookie'
+        )
+        response = await self.client.patch(path, headers=self.auth, json={'format': product_format})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['format'], product_format)
+
+        row = b'example|pw|123456|test@example.com|mail-pw|refresh|client|recovery@example.com|cookie=value\n'
+        response = await self.upload(row, format=product_format)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'added': 1, 'skipped': 0})
+        response = await self.client.get(f'{path}/inventory', headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, row)
+
+        full_format = product_format + '|PasswordRecovery'
+        response = await self.client.patch(path, headers=self.auth, json={'format': full_format})
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_bad_import_is_atomic_and_stale_format_is_rejected(self):
         for content in (b'a@example.com|secret\nbad line', b'Email|Password', b'\xff', b''):
@@ -341,9 +363,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn('text/plain', response.headers['content-type'])
         self.assertIn('attachment', response.headers['content-disposition'])
-        self.assertIn(
-            f'kho-{self.product_id}.txt', response.headers['content-disposition']
-        )
+        self.assertIn(f'kho-{self.product_id}.txt', response.headers['content-disposition'])
         self.assertIn('chua-ban.txt', response.headers['content-disposition'])
         self.assertEqual(
             response.content,

@@ -68,6 +68,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 'client0',
                 'recovery0@example.com',
                 'rpw0',
+                None,
             ),
         )
         self.assertEqual(saved['amount'], 240)
@@ -277,7 +278,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['amount'], 120)
         self.assertEqual(
             tuple(items[0]),
-            ('old@example.com', ' old pw ', '', 'old@example.com', '', '', '', '', None),
+            ('old@example.com', ' old pw ', '', 'old@example.com', '', '', '', '', None, None),
         )
         self.assertEqual((await self.database.product(self.product_id))['stock'], 1)
         self.assertEqual((await self.database.user(1))['balance'], 19880)

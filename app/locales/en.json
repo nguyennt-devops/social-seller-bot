@@ -192,7 +192,7 @@
   "Dòng {p0}: file TXT không cần dòng tiêu đề. Chỉ gửi dữ liệu tài khoản.": "Line {p0}: TXT files must not contain a header. Send account data only.",
   "Dòng {p0}: {p1}": "Line {p0}: {p1}",
   "File không có tài khoản để nhập.": "The file contains no accounts to import.",
-  "Format cần từ 1 đến 9 trường, cách nhau bằng dấu |.": "The format must have 1–9 fields, separated by |.",
+  "Format cần từ 1 đến 10 trường, cách nhau bằng dấu |.": "The format must have 1–10 fields, separated by |.",
   "Format có tên trường không hợp lệ. Ví dụ: Email|Password|RefreshToken|ClientId.": "The format contains an invalid field name. Example: Email|Password|RefreshToken|ClientId.",
   "Format không được lặp tên trường.": "The format must not contain duplicate field names.",
   "Dòng {p0}: dữ liệu xuất TXT không được chứa dấu | hoặc ký tự xuống dòng.": "Line {p0}: TXT export data must not contain | or line breaks.",

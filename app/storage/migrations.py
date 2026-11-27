@@ -109,8 +109,12 @@ class SchemaMigrations:
             )
         if 'deleted_at' not in product_columns:
             await connection.execute('ALTER TABLE products ADD COLUMN deleted_at INTEGER')
-        if 'cookie' not in product_columns:
-            await connection.execute('ALTER TABLE products ADD COLUMN cookie TEXT')
+        if 'cookie' in product_columns:
+            legacy_cookie = await (
+                await connection.execute('SELECT 1 FROM products WHERE cookie IS NOT NULL LIMIT 1')
+            ).fetchone()
+            if legacy_cookie is None:
+                await connection.execute('ALTER TABLE products DROP COLUMN cookie')
         inventory_columns = {
             row['name']
             for row in await (await connection.execute('PRAGMA table_info(inventory)')).fetchall()
@@ -303,7 +307,7 @@ class SchemaMigrations:
             """)
             # This index moved to the archived table during RENAME.
             await connection.execute('DROP INDEX IF EXISTS idx_inventory_stock')
-        elif not set(INVENTORY_FIELDS).issubset(columns):
+        elif not (set(INVENTORY_FIELDS) - {'cookie'}).issubset(columns):
             raise RuntimeError('Unsupported inventory schema; migrate it before starting the bot')
         info = list(await (await connection.execute('PRAGMA table_info(inventory)')).fetchall())
         recovery_column = next(row for row in info if row['name'] == 'recovery_password')
@@ -313,11 +317,17 @@ class SchemaMigrations:
                     'CREATE TABLE inventory (', 'CREATE TABLE inventory_nullable ('
                 )
             )
-            column_names = ', '.join(['id', 'product_id', *INVENTORY_FIELDS, 'order_id'])
+            column_names = ', '.join(
+                name
+                for name in ('id', 'product_id', *INVENTORY_FIELDS, 'order_id', 'product_type')
+                if name in columns
+            )
             await connection.execute(
                 f'INSERT INTO inventory_nullable({column_names}) SELECT {column_names} FROM inventory'
             )
             await connection.execute('DROP TABLE inventory')
             await connection.execute('ALTER TABLE inventory_nullable RENAME TO inventory')
+        elif columns and 'username' in columns and 'cookie' not in columns:
+            await connection.execute('ALTER TABLE inventory ADD COLUMN cookie TEXT')
         for statement in INVENTORY_INDEX_SQL:
             await connection.execute(statement)

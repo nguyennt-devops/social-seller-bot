@@ -68,7 +68,7 @@ class EmailAccountResponse(BaseModel):
 class OrderResponse(OrderSummaryResponse):
     format: str = Field(description='Thứ tự thông tin trong file TXT của đơn.')
     accounts: list[EmailAccountResponse | InventoryAccount] = Field(
-        description='Loại chứa email trả 6 trường email; loại khác trả đủ 9 trường tài khoản.'
+        description='Loại chứa email trả 6 trường email. Loại khác trả các trường tài khoản, gồm Cookie nếu có.'
     )
 
 

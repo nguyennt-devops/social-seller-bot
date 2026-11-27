@@ -16,11 +16,12 @@ class InventoryAccount:
     client_id: str = ''
     email_recovery: str = ''
     recovery_password: str | None = ''
+    cookie: str | None = None
 
     def __post_init__(self):
         for field in fields(self):
             value = getattr(self, field.name)
-            if field.name == 'recovery_password' and value is None:
+            if field.name in ('recovery_password', 'cookie') and value is None:
                 continue
             if (
                 not isinstance(value, str)
