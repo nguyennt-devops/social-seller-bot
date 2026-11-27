@@ -1,5 +1,9 @@
 import os
+import sqlite3
 import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from app.config import load_config
@@ -7,9 +11,15 @@ from app.config import load_config
 
 class ApiEnvironmentTests(unittest.TestCase):
     def config(self, **settings):
-        env = {'BOT_TOKEN': '123456:FAKE_TEST_TOKEN', 'ADMIN_IDS': '999', **settings}
-        with patch.dict(os.environ, env, clear=True), patch('app.config.load_dotenv'):
-            return load_config()
+        with TemporaryDirectory() as directory:
+            env = {
+                'BOT_TOKEN': '123456:FAKE_TEST_TOKEN',
+                'ADMIN_IDS': '999',
+                'DB_PATH': str(Path(directory) / 'shop.db'),
+                **settings,
+            }
+            with patch.dict(os.environ, env, clear=True), patch('app.config.load_dotenv'):
+                return load_config()
 
     def test_development_keeps_custom_host_port_and_local_base_url(self):
         configuration = self.config(API_HOST='127.0.0.2', API_PORT='8123', SERVER_PORT='25010')
@@ -70,3 +80,68 @@ class ApiEnvironmentTests(unittest.TestCase):
         ):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 self.config(API_BASE_URL='https://api.example.com', **settings)
+
+    def test_database_settings_take_precedence_over_environment(self):
+        with TemporaryDirectory() as directory:
+            database_path = str(Path(directory) / 'shop.db')
+            with closing(sqlite3.connect(database_path)) as connection, connection:
+                connection.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)')
+                connection.executemany(
+                    'INSERT INTO settings VALUES (?, ?)',
+                    (
+                        ('config.shop_name', 'Database shop'),
+                        ('config.bank_name', 'Database bank'),
+                        ('config.bank_account', '1234'),
+                        ('config.bank_owner', 'Test owner'),
+                        ('config.pay2s_gateway', 'test-bank'),
+                        ('config.pay2s_webhook_enabled', 'true'),
+                        ('config.api_enabled', 'true'),
+                        ('config.api_base_url', 'https://database.example.com'),
+                        ('config.api_host', '127.0.0.2'),
+                        ('config.api_port', '8123'),
+                        ('config.tunnel_transport_protocol', 'quic'),
+                        ('config.order_max_export_mb', '32'),
+                        ('config.order_processing_timeout', '180'),
+                        ('config.max_concurrent_orders', '3'),
+                        ('config.order_zip_threshold_mb', '8'),
+                        ('config.usdt_poll_interval', '12'),
+                        ('usdt_vnd_rate', '26100'),
+                        ('usdt_bep20_enabled', 'false'),
+                        ('usdt_bep20_wallet', ''),
+                        ('config.bot_token', 'ignored-token'),
+                        ('bank_account', '9876'),
+                    ),
+                )
+            configuration = self.config(
+                DB_PATH=database_path,
+                SHOP_NAME='Environment shop',
+                ORDER_MAX_EXPORT_MB='40',
+                USDT_POLL_INTERVAL='5',
+                USDT_VND_RATE='25500',
+                USDT_BEP20_ENABLED='true',
+                USDT_BEP20_WALLET='ignored',
+                PAY2S_WEBHOOK_ENABLED='false',
+                PAY2S_WEBHOOK_TOKEN='test-webhook',
+                API_ENABLED='false',
+                API_BASE_URL='https://env.example.com',
+                TUNNEL_TRANSPORT_PROTOCOL='http2',
+            )
+            self.assertEqual(configuration.shop_name, 'Database shop')
+            self.assertEqual(configuration.bot_token, '123456:FAKE_TEST_TOKEN')
+            self.assertEqual(configuration.bank_account, '9876')
+            self.assertEqual(configuration.pay2s_gateway, 'TEST-BANK')
+            self.assertEqual(configuration.order_max_export_mb, 32)
+            self.assertEqual(configuration.order_processing_timeout, 180)
+            self.assertEqual(configuration.max_concurrent_orders, 3)
+            self.assertEqual(configuration.order_zip_threshold_mb, 8)
+            self.assertEqual(configuration.usdt_poll_interval, 12)
+            self.assertEqual(configuration.usdt_vnd_rate, 26100)
+            self.assertFalse(configuration.usdt_bep20_enabled)
+            self.assertEqual(configuration.usdt_bep20_wallet, '')
+            self.assertTrue(configuration.pay2s_webhook_enabled)
+            self.assertTrue(configuration.api_enabled)
+            self.assertEqual(configuration.api_base_url, 'https://database.example.com')
+            self.assertEqual(
+                (configuration.api_bind_host, configuration.api_bind_port), ('127.0.0.2', 8123)
+            )
+            self.assertEqual(configuration.tunnel_transport_protocol, 'quic')

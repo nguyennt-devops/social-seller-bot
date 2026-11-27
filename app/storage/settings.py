@@ -15,7 +15,7 @@ def resolve_payment_settings(stored: dict[str, str], configuration: Config) -> d
             rate = configuration.usdt_vnd_rate
     except ValueError:
         rate = configuration.usdt_vnd_rate
-    wallet = stored.get('usdt_bep20_wallet', '').strip() or configuration.usdt_bep20_wallet
+    wallet = stored.get('usdt_bep20_wallet', configuration.usdt_bep20_wallet).strip()
     if wallet and not valid_bep20_address(wallet):
         wallet = (
             configuration.usdt_bep20_wallet

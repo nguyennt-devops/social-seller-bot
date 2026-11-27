@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import aiosqlite
 
+from app.config import DATABASE_CONFIG_PREFIX
 from app.constants import TOPUP_TTL_SECONDS
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.models import INVENTORY_FIELDS
@@ -72,19 +73,28 @@ class SchemaMigrations:
         )
 
     async def _init_settings(self, connection: aiosqlite.Connection):
+        prefix_length = len(DATABASE_CONFIG_PREFIX)
+        # The original keys took precedence over their prefixed copies.
         await connection.execute(
-            """CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-            )"""
+            """INSERT INTO settings(key, value, updated_at)
+            SELECT ? || key, value, updated_at FROM settings WHERE substr(key, 1, ?) <> ?
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+            (DATABASE_CONFIG_PREFIX, prefix_length, DATABASE_CONFIG_PREFIX),
+        )
+        await connection.execute(
+            'DELETE FROM settings WHERE substr(key, 1, ?) <> ?',
+            (prefix_length, DATABASE_CONFIG_PREFIX),
         )
         stamp = int(time.time())
         await connection.executemany(
             'INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES(?, ?, ?)',
             (
-                ('usdt_vnd_rate', '26000', stamp),
-                (INVENTORY_IMPORT_MAX_MB_KEY, str(DEFAULT_INVENTORY_IMPORT_MAX_MB), stamp),
+                (DATABASE_CONFIG_PREFIX + 'usdt_vnd_rate', '26000', stamp),
+                (
+                    DATABASE_CONFIG_PREFIX + INVENTORY_IMPORT_MAX_MB_KEY,
+                    str(DEFAULT_INVENTORY_IMPORT_MAX_MB),
+                    stamp,
+                ),
             ),
         )
 

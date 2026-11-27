@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 from app.api_keys import ApiKeyVault, hash_api_key
-from app.config import Config
+from app.config import DATABASE_CONFIG_PREFIX, Config
 from app.constants import (
     API_MAX_QUANTITY,
     BOT_MAX_QUANTITY,
@@ -453,7 +453,7 @@ class Database:
     async def get_settings(self) -> dict[str, str]:
         async with self.connect() as connection:
             rows = await (await connection.execute('SELECT key, value FROM settings')).fetchall()
-            return {str(row['key']): str(row['value']) for row in rows}
+            return {row['key'].removeprefix(DATABASE_CONFIG_PREFIX): row['value'] for row in rows}
 
     async def set_settings(self, updates: dict[str, str]) -> dict[str, str]:
         stamp = int(time.time())
@@ -463,7 +463,11 @@ class Database:
                 await connection.execute(
                     """INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)
                     ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
-                    (key, str(value), stamp),
+                    (
+                        DATABASE_CONFIG_PREFIX + key.removeprefix(DATABASE_CONFIG_PREFIX),
+                        str(value),
+                        stamp,
+                    ),
                 )
             await connection.commit()
         return await self.get_settings()
@@ -495,7 +499,11 @@ class Database:
                 await connection.execute(
                     """INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
                     ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
-                    (key, str(value), stamp),
+                    (
+                        DATABASE_CONFIG_PREFIX + key.removeprefix(DATABASE_CONFIG_PREFIX),
+                        str(value),
+                        stamp,
+                    ),
                 )
             await connection.commit()
 
@@ -571,7 +579,8 @@ class Database:
                 if exchange_rate is None:
                     row_rate = await (
                         await connection.execute(
-                            "SELECT value FROM settings WHERE key='usdt_vnd_rate'"
+                            'SELECT value FROM settings WHERE key=?',
+                            (DATABASE_CONFIG_PREFIX + 'usdt_vnd_rate',),
                         )
                     ).fetchone()
                     try:

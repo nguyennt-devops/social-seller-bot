@@ -1,12 +1,17 @@
 import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from app.config import Config, load_config
 
 
 class Pay2SConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.database_path = str(Path(directory) / 'shop.db')
+
     def test_moving_modules_keeps_database_and_env_at_project_root(self):
         root = Path(__file__).resolve().parents[1]
         with patch.dict(os.environ, self.settings(DB_PATH='data/shop.db'), clear=True):
@@ -20,6 +25,7 @@ class Pay2SConfigurationTests(unittest.TestCase):
         return {
             'BOT_TOKEN': '123456:FAKE_TEST_TOKEN',
             'ADMIN_IDS': '999',
+            'DB_PATH': self.database_path,
             'API_ENABLED': 'true',
             'PAY2S_WEBHOOK_ENABLED': 'true',
             'PAY2S_WEBHOOK_TOKEN': 'private-hook-token',

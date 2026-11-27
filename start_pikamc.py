@@ -113,8 +113,10 @@ def stop_children(children, timeout=15):
             process.wait()
 
 
-def transport_protocol():
-    protocol = os.getenv('TUNNEL_TRANSPORT_PROTOCOL', 'http2').strip().lower()
+def transport_protocol(value: str | None = None):
+    if value is None:
+        value = os.getenv('TUNNEL_TRANSPORT_PROTOCOL', 'http2')
+    protocol = value.strip().lower()
     if protocol not in ('auto', 'http2', 'quic'):
         raise ValueError('TUNNEL_TRANSPORT_PROTOCOL chỉ nhận auto, http2 hoặc quic.')
     return protocol
@@ -192,7 +194,7 @@ def main():
         token = os.getenv('CLOUDFLARE_TUNNEL_TOKEN', '').strip()
         if not token or any(character.isspace() for character in token):
             raise ValueError('Điền riêng token tunnel vào CLOUDFLARE_TUNNEL_TOKEN trong .env.')
-        protocol = transport_protocol()
+        protocol = transport_protocol(configuration.tunnel_transport_protocol)
         binary = cloudflared_binary(BASE_DIR / '.runtime' / 'cloudflared')
         return supervise(configuration, binary, token, protocol)
     except (OSError, ValueError, RuntimeError) as error:

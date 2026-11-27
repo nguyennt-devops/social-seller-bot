@@ -1,4 +1,6 @@
 import os
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from ipaddress import ip_address
 from pathlib import Path
@@ -7,6 +9,33 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parents[1]
+
+DATABASE_CONFIG_KEYS = (
+    'SHOP_NAME',
+    'SUPPORT_USERNAME',
+    'WELCOME_NOTE',
+    'WARRANTY_TEXT',
+    'MANUAL_TOPUPS_ENABLED',
+    'BANK_NAME',
+    'BANK_ACCOUNT',
+    'BANK_OWNER',
+    'PAY2S_GATEWAY',
+    'PAY2S_WEBHOOK_ENABLED',
+    'API_ENABLED',
+    'API_BASE_URL',
+    'API_HOST',
+    'API_PORT',
+    'TUNNEL_TRANSPORT_PROTOCOL',
+    'USDT_POLL_INTERVAL',
+    'USDT_VND_RATE',
+    'USDT_BEP20_ENABLED',
+    'USDT_BEP20_WALLET',
+    'MAX_CONCURRENT_ORDERS',
+    'ORDER_PROCESSING_TIMEOUT',
+    'ORDER_MAX_EXPORT_MB',
+    'ORDER_ZIP_THRESHOLD_MB',
+)
+DATABASE_CONFIG_PREFIX = 'config.'
 
 
 @dataclass(frozen=True)
@@ -41,6 +70,7 @@ class Config:
     order_processing_timeout: int = 300
     order_max_export_mb: int = 40
     order_zip_threshold_mb: int = 10
+    tunnel_transport_protocol: str = 'http2'
 
     @property
     def bank_topups_enabled(self):
@@ -81,6 +111,38 @@ def _port(name: str, value: str) -> int:
     return port
 
 
+def _read_database_config(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    uri = path.resolve().as_uri() + '?mode=ro'
+    keys = {f'{DATABASE_CONFIG_PREFIX}{name.lower()}': name for name in DATABASE_CONFIG_KEYS}
+    keys.update(
+        {
+            name.lower(): name
+            for name in (
+                'BANK_NAME',
+                'BANK_ACCOUNT',
+                'BANK_OWNER',
+                'PAY2S_GATEWAY',
+                'USDT_VND_RATE',
+                'USDT_BEP20_ENABLED',
+                'USDT_BEP20_WALLET',
+            )
+        }
+    )
+    placeholders = ', '.join('?' for _ in keys)
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
+        ).fetchone():
+            return {}
+        rows = connection.execute(
+            f'SELECT key, value FROM settings WHERE key IN ({placeholders})', tuple(keys)
+        )
+        stored = dict(rows)
+        return {name: stored[key] for key, name in keys.items() if key in stored}
+
+
 def load_config() -> Config:
     load_dotenv(BASE_DIR / '.env')
     application_environment = os.getenv('APP_ENV', 'development').strip().lower()
@@ -91,7 +153,6 @@ def load_config() -> Config:
     }.get(application_environment, application_environment)
     if application_environment not in ('development', 'production'):
         raise ValueError('APP_ENV phải là development hoặc production.')
-    api_enabled = os.getenv('API_ENABLED', 'true').lower() == 'true'
     token = os.getenv('BOT_TOKEN', '').strip()
     if not token or token == 'put-your-bot-token-here':
         raise ValueError(
@@ -112,8 +173,25 @@ def load_config() -> Config:
     database_path = Path(os.getenv('DB_PATH', 'shopmail.db'))
     if not database_path.is_absolute():
         database_path = BASE_DIR / database_path
+    stored_config = _read_database_config(database_path)
+
+    def config_value(name: str, default: str = '') -> str:
+        return stored_config.get(name, os.getenv(name, default))
+
+    def numeric_setting(name: str, minimum: int, maximum: int) -> int:
+        setting = name.upper()
+        raw = config_value(setting, str(getattr(Config, name)))
+        try:
+            value = int(raw)
+        except ValueError as error:
+            raise ValueError(f'{setting} phải là số nguyên.') from error
+        if not minimum <= value <= maximum:
+            raise ValueError(f'{setting} phải từ {minimum} đến {maximum}.')
+        return value
+
+    api_enabled = config_value('API_ENABLED', 'true').lower() == 'true'
     api_base_url = (
-        os.getenv(
+        config_value(
             'API_BASE_URL', '' if application_environment == 'production' else Config.api_base_url
         )
         .strip()
@@ -164,18 +242,18 @@ def load_config() -> Config:
         )
         platform_port = _port(port_name, port_value)
     else:
-        api_host = os.getenv('API_HOST', Config.api_host).strip()
-        api_port = _port('API_PORT', os.getenv('API_PORT', str(Config.api_port)))
+        api_host = config_value('API_HOST', Config.api_host).strip()
+        api_port = _port('API_PORT', config_value('API_PORT', str(Config.api_port)))
     bank = [
-        os.getenv(environment_variable, '').strip()
+        config_value(environment_variable).strip()
         for environment_variable in ('BANK_NAME', 'BANK_ACCOUNT', 'BANK_OWNER')
     ]
     if any(bank) and not all(bank):
         raise ValueError('Cần điền đủ BANK_NAME, BANK_ACCOUNT, BANK_OWNER hoặc để trống cả ba.')
-    pay2s_enabled = os.getenv('PAY2S_WEBHOOK_ENABLED', 'false').lower() == 'true'
+    pay2s_enabled = config_value('PAY2S_WEBHOOK_ENABLED', 'false').lower() == 'true'
     pay2s_token = os.getenv('PAY2S_WEBHOOK_TOKEN', '').strip()
-    pay2s_gateway = os.getenv('PAY2S_GATEWAY', '').strip().upper()
-    manual_topups_enabled = os.getenv('MANUAL_TOPUPS_ENABLED', 'false').lower() == 'true'
+    pay2s_gateway = config_value('PAY2S_GATEWAY').strip().upper()
+    manual_topups_enabled = config_value('MANUAL_TOPUPS_ENABLED', 'false').lower() == 'true'
     if pay2s_enabled:
         if not pay2s_token or any(char.isspace() for char in pay2s_token):
             raise ValueError('Cần PAY2S_WEBHOOK_TOKEN lấy từ Hook Pay2S, không chứa khoảng trắng.')
@@ -185,53 +263,35 @@ def load_config() -> Config:
             )
         if not api_enabled:
             raise ValueError('Bật Pay2S cần API_ENABLED=true để nhận webhook.')
-    usdt_enabled = os.getenv('USDT_BEP20_ENABLED', 'false').lower() == 'true'
-    usdt_wallet = os.getenv('USDT_BEP20_WALLET', '').strip()
+    usdt_enabled = config_value('USDT_BEP20_ENABLED', 'false').lower() == 'true'
+    usdt_wallet = config_value('USDT_BEP20_WALLET').strip()
     if usdt_wallet and (
         len(usdt_wallet) != 42
         or not usdt_wallet.startswith('0x')
         or any(character not in '0123456789abcdefABCDEF' for character in usdt_wallet[2:])
     ):
         raise ValueError('USDT_BEP20_WALLET phải là địa chỉ ví BEP-20 hợp lệ (0x + 40 ký tự hex).')
-    try:
-        usdt_rate = int(os.getenv('USDT_VND_RATE', str(Config.usdt_vnd_rate)))
-    except ValueError as error:
-        raise ValueError('USDT_VND_RATE phải là số nguyên dương.') from error
-    if not 1000 <= usdt_rate <= 1_000_000:
-        raise ValueError('USDT_VND_RATE phải từ 1000 đến 1000000.')
-    try:
-        usdt_interval = int(os.getenv('USDT_POLL_INTERVAL', str(Config.usdt_poll_interval)))
-    except ValueError as error:
-        raise ValueError('USDT_POLL_INTERVAL phải là số nguyên dương.') from error
-    if not 2 <= usdt_interval <= 300:
-        raise ValueError('USDT_POLL_INTERVAL phải từ 2 đến 300 giây.')
-    order_settings = {}
-    for field, minimum, maximum in (
-        ('max_concurrent_orders', 1, 8),
-        ('order_processing_timeout', 30, 1800),
-        ('order_max_export_mb', 1, 45),
-        ('order_zip_threshold_mb', 1, 45),
-    ):
-        try:
-            value = int(os.getenv(field.upper(), str(getattr(Config, field))))
-        except ValueError as error:
-            raise ValueError(f'{field.upper()} phải là số nguyên.') from error
-        if not minimum <= value <= maximum:
-            raise ValueError(f'{field.upper()} phải từ {minimum} đến {maximum}.')
-        order_settings[field] = value
+    usdt_rate = numeric_setting('usdt_vnd_rate', 1000, 1_000_000)
+    usdt_interval = numeric_setting('usdt_poll_interval', 2, 300)
+    order_settings = {
+        'max_concurrent_orders': numeric_setting('max_concurrent_orders', 1, 8),
+        'order_processing_timeout': numeric_setting('order_processing_timeout', 30, 1800),
+        'order_max_export_mb': numeric_setting('order_max_export_mb', 1, 45),
+        'order_zip_threshold_mb': numeric_setting('order_zip_threshold_mb', 1, 45),
+    }
     if order_settings['order_zip_threshold_mb'] > order_settings['order_max_export_mb']:
         raise ValueError('ORDER_ZIP_THRESHOLD_MB không được vượt ORDER_MAX_EXPORT_MB.')
     return Config(
         bot_token=token,
         admin_ids=admins,
         database_path=str(database_path),
-        shop_name=os.getenv('SHOP_NAME', 'Social Account Store')[:80],
-        support_username=os.getenv('SUPPORT_USERNAME', '').strip().lstrip('@'),
+        shop_name=config_value('SHOP_NAME', Config.shop_name)[:80],
+        support_username=config_value('SUPPORT_USERNAME').strip().lstrip('@'),
         bank_name=bank[0],
         bank_account=bank[1],
         bank_owner=bank[2],
-        welcome_note=os.getenv('WELCOME_NOTE', '')[:1500],
-        warranty_text=os.getenv('WARRANTY_TEXT', Config.warranty_text)[:1500],
+        welcome_note=config_value('WELCOME_NOTE')[:1500],
+        warranty_text=config_value('WARRANTY_TEXT', Config.warranty_text)[:1500],
         manual_topups_enabled=manual_topups_enabled,
         api_enabled=api_enabled,
         application_environment=application_environment,
@@ -246,5 +306,8 @@ def load_config() -> Config:
         usdt_bep20_wallet=usdt_wallet.lower(),
         usdt_vnd_rate=usdt_rate,
         usdt_poll_interval=usdt_interval,
+        tunnel_transport_protocol=config_value(
+            'TUNNEL_TRANSPORT_PROTOCOL', Config.tunnel_transport_protocol
+        ),
         **order_settings,
     )
