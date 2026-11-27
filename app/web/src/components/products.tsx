@@ -8,6 +8,7 @@ import {
   EyeOff,
   FileUp,
   LoaderCircle,
+  Package,
   PackageMinus,
   PackagePlus,
   Pencil,
@@ -17,6 +18,7 @@ import { getErrorMessage, formatMoney, formatNumber } from "../formatting";
 import type { Product } from "../types";
 
 import { Modal } from "./Modal";
+import StyledSelect from "./StyledSelect";
 export function ProductTable({
   products,
   inventory,
@@ -492,13 +494,15 @@ export function ImportForm({
   products,
   selected,
   maxFileMb,
+  demoMode,
   save,
   close,
 }: {
   products: Product[];
   selected?: Product;
   maxFileMb: number;
-  save: (file: File, product: Product) => Promise<void>;
+  demoMode: boolean;
+  save: (file: File, product: Product, notify: boolean) => Promise<void>;
   close: () => void;
 }) {
   const [id, setId] = useState(selected?.id ?? products[0]?.id),
@@ -506,6 +510,7 @@ export function ImportForm({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [dragging, setDragging] = useState(false);
+  const [notify, setNotify] = useState(false);
   const product = products.find((product) => product.id === id);
   const maxFileBytes = maxFileMb * 1024 * 1024;
   const sizeError = `File TXT tối đa ${maxFileMb} MB.`;
@@ -526,7 +531,7 @@ export function ImportForm({
     setBusy(true);
     setError("");
     try {
-      await save(file, product);
+      await save(file, product, notify);
     } catch (error) {
       setError(getErrorMessage(error));
       setBusy(false);
@@ -542,19 +547,21 @@ export function ImportForm({
       <form onSubmit={submit}>
         <fieldset disabled={busy} className="border-0 p-0 m-0">
           <label htmlFor="import-product">Chọn sản phẩm</label>
-          <select
+          <StyledSelect
             id="import-product"
+            label="Chọn sản phẩm"
+            icon={Package}
+            className="import-product-select"
             value={id ?? ""}
-            onChange={(event) => setId(Number(event.target.value))}
-            required
-          >
-            {products.map((product) => (
-              <option key={product.id} value={product.id}>
-                #{product.id} · {product.name} — tồn{" "}
-                {formatNumber(product.stock)}
-              </option>
-            ))}
-          </select>
+            disabled={busy || !products.length}
+            options={products.map((product) => ({
+              value: product.id,
+              label: `#${product.id} · ${product.name}`,
+            }))}
+            change={(value) => {
+              if (typeof value === "number") setId(value);
+            }}
+          />
           {product && (
             <div className="format-box">
               <span>Định dạng đang áp dụng</span>
@@ -592,10 +599,18 @@ export function ImportForm({
               {file.name} · {(file.size / 1024).toFixed(1)} KB
             </div>
           )}
-          <p className="field-help">
-            Mỗi tài khoản một dòng, không có tiêu đề. Tài khoản trùng trong cùng
-            sản phẩm được bỏ qua.
-          </p>
+          <div className="import-notify-row">
+            <label className="import-notify-label" htmlFor="import-notify">
+              <input
+                id="import-notify"
+                type="checkbox"
+                checked={!demoMode && notify}
+                disabled={demoMode}
+                onChange={(event) => setNotify(event.target.checked)}
+              />
+              <span>Gửi thông báo nhập hàng</span>
+            </label>
+          </div>
           {error && (
             <p className="error-text" role="alert">
               {error}

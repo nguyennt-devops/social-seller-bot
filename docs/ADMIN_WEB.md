@@ -31,9 +31,10 @@ khi lưu trạng thái vẫn có thể khiến phần tin đó được gửi l�
 
 ## Thông báo Telegram khi bổ sung kho
 
-Mỗi lần admin tải TXT vào kho, hệ thống chỉ gửi thông báo khi **số tài khoản thực sự
-thêm mới lớn hơn 1.000**. Đúng 1.000 hoặc ít hơn không gửi; dòng trùng bị bỏ qua
-không được tính vào ngưỡng. Quy tắc áp dụng riêng cho mỗi lần nhập của mọi sản phẩm.
+Mặc định, hệ thống tự động gửi thông báo khi một lần nhập thêm được **từ 1.000
+tài khoản mới**. Dòng trùng không được tính. Trong hộp nhập kho, tick **Gửi thông báo
+nhập hàng** để gửi khi thêm được ít nhất một tài khoản. Khi ô trống, server áp dụng
+ngưỡng tự động 1.000.
 
 Thông báo gồm tên sản phẩm, số lượng vừa thêm, tồn kho sau nhập và giá tại thời điểm
 nhập; nút **🛒 Mua ngay** mở bước chọn số lượng của đúng sản phẩm. Nội dung không

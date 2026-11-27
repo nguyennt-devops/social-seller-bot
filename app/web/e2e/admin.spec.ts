@@ -180,6 +180,7 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith("/inventory") && request.method() === "POST") {
+      expect(new URL(request.url()).searchParams.get("notify")).toBe("always");
       expect(request.headers()["x-product-format"]).toBe("Email|Password");
       expect(request.postData()).toContain("mail@example.com|secret");
       products[0].stock += 1;
@@ -379,6 +380,36 @@ test("admin can manage products, import stock, reconcile payment exceptions and 
     })
     .click();
   await expect(dialog.getByText(/Tối đa 12 MB/)).toBeVisible();
+  const productSelect = dialog.getByRole("combobox", { name: "Chọn sản phẩm" });
+  await expect(productSelect).toContainText("Hotmail · Full access");
+  await productSelect.click();
+  const productList = dialog.getByRole("listbox", { name: "Chọn sản phẩm" });
+  await expect(
+    productList.getByRole("option", { selected: true }),
+  ).toContainText("Hotmail · Full access");
+  await productSelect.press("Escape");
+  await expect(productList).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await productSelect.click();
+  await productList.getByRole("option", { selected: true }).click();
+  await expect(productList).toHaveCount(0);
+  const notify = dialog.getByRole("checkbox", {
+    name: "Gửi thông báo nhập hàng",
+  });
+  await expect(notify).not.toBeChecked();
+  const label = dialog.locator("label[for='import-notify'] span");
+  const checkboxBox = (await notify.boundingBox())!;
+  const labelBox = (await label.boundingBox())!;
+  expect(labelBox.x - (checkboxBox.x + checkboxBox.width)).toBeCloseTo(10, 0);
+  expect(labelBox.y + labelBox.height / 2).toBeCloseTo(
+    checkboxBox.y + checkboxBox.height / 2,
+    0,
+  );
+  await notify.click();
+  await expect(notify).toBeChecked();
+  await notify.click();
+  await expect(notify).not.toBeChecked();
+  await notify.click();
   await page.getByLabel("Chọn file TXT").setInputFiles({
     name: "stock.txt",
     mimeType: "text/plain",

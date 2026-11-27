@@ -15,26 +15,16 @@ if TYPE_CHECKING:
 RESTOCK_NOTIFICATION_THRESHOLD = 1000
 DELIVERY_LEASE_SECONDS = 120
 
-
-async def initialize_restock_schema(connection: aiosqlite.Connection) -> None:
-    await connection.execute("""CREATE TABLE IF NOT EXISTS telegram_customers (
-        user_id INTEGER PRIMARY KEY REFERENCES users(user_id),
-        started_at INTEGER NOT NULL
-    )""")
-    # Anyone already in users has talked to the bot; keep the recipient list in sync
-    # so announcements are not empty after the table is created on an existing shop.
-    await connection.execute("""INSERT OR IGNORE INTO telegram_customers(user_id, started_at)
-        SELECT user_id, created_at FROM users WHERE user_id > 0""")
-    await connection.execute("""CREATE TABLE IF NOT EXISTS restock_notifications (
+NOTIFICATIONS_SQL = """CREATE TABLE IF NOT EXISTS restock_notifications (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_id INTEGER NOT NULL,
         product_name TEXT NOT NULL,
-        added_quantity INTEGER NOT NULL CHECK(added_quantity > 1000),
+        added_quantity INTEGER NOT NULL CHECK(added_quantity > 0),
         stock_quantity INTEGER NOT NULL,
         unit_price INTEGER NOT NULL,
         created_at INTEGER NOT NULL
-    )""")
-    await connection.execute("""CREATE TABLE IF NOT EXISTS restock_deliveries (
+    )"""
+DELIVERIES_SQL = """CREATE TABLE IF NOT EXISTS restock_deliveries (
         notification_id INTEGER NOT NULL REFERENCES restock_notifications(id),
         user_id INTEGER NOT NULL REFERENCES users(user_id),
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent','skipped')),
@@ -43,7 +33,41 @@ async def initialize_restock_schema(connection: aiosqlite.Connection) -> None:
         claimed_until REAL NOT NULL DEFAULT 0,
         lease_token TEXT,
         PRIMARY KEY(notification_id, user_id)
+    )"""
+
+
+async def initialize_restock_schema(connection: aiosqlite.Connection) -> None:
+    await connection.execute("""CREATE TABLE IF NOT EXISTS telegram_customers (
+        user_id INTEGER PRIMARY KEY REFERENCES users(user_id),
+        started_at INTEGER NOT NULL
     )""")
+    # Anyone already in users has talked to the bot.
+    await connection.execute("""INSERT OR IGNORE INTO telegram_customers(user_id, started_at)
+        SELECT user_id, created_at FROM users WHERE user_id > 0""")
+    schema = await (
+        await connection.execute(
+            "SELECT sql FROM sqlite_schema WHERE name='restock_notifications' AND type='table'"
+        )
+    ).fetchone()
+    legacy = schema and 'added_quantity>1000' in ''.join(schema['sql'].lower().split())
+    if legacy:
+        await connection.execute(
+            'ALTER TABLE restock_notifications RENAME TO restock_notifications_legacy'
+        )
+        await connection.execute(
+            'ALTER TABLE restock_deliveries RENAME TO restock_deliveries_legacy'
+        )
+    await connection.execute(NOTIFICATIONS_SQL)
+    await connection.execute(DELIVERIES_SQL)
+    if legacy:
+        await connection.execute(
+            'INSERT INTO restock_notifications SELECT * FROM restock_notifications_legacy'
+        )
+        await connection.execute(
+            'INSERT INTO restock_deliveries SELECT * FROM restock_deliveries_legacy'
+        )
+        await connection.execute('DROP TABLE restock_deliveries_legacy')
+        await connection.execute('DROP TABLE restock_notifications_legacy')
     await connection.execute("""CREATE INDEX IF NOT EXISTS idx_restock_pending
         ON restock_deliveries(available_at, claimed_until) WHERE status='pending'""")
 
@@ -60,8 +84,6 @@ async def subscribe_customer(database: Database, user_id: int) -> None:
 async def enqueue_restock(
     connection: aiosqlite.Connection, product: aiosqlite.Row, added_quantity: int
 ) -> None:
-    if added_quantity <= RESTOCK_NOTIFICATION_THRESHOLD:
-        return
     stock = await (
         await connection.execute(
             'SELECT COUNT(*) FROM inventory WHERE product_id=? AND order_id IS NULL',

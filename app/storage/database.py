@@ -45,7 +45,7 @@ from app.payments.usdt_bep20 import (
 )
 from app.storage.migrations import SchemaMigrations
 from app.storage.reconciliation import OPEN_ISSUE
-from app.storage.restocks import enqueue_restock
+from app.storage.restocks import RESTOCK_NOTIFICATION_THRESHOLD, enqueue_restock
 from app.storage.settings import (
     DEFAULT_INVENTORY_IMPORT_MAX_MB,
     INVENTORY_IMPORT_MAX_MB_KEY,
@@ -331,7 +331,7 @@ class Database:
         rows: Iterable[InventoryAccount],
         *,
         expected_format: str | None = None,
-        announce_restock: bool = False,
+        announce_restock: bool | None = False,
     ):
         async with self.connect() as connection:
             await connection.execute('BEGIN IMMEDIATE')
@@ -372,7 +372,10 @@ class Database:
             except ProductFormatError as error:
                 raise ShopError(str(error)) from error
             added = cursor.rowcount
-            if announce_restock:
+            if added > 0 and (
+                announce_restock is True
+                or (announce_restock is None and added >= RESTOCK_NOTIFICATION_THRESHOLD)
+            ):
                 await enqueue_restock(connection, product, added)
             await connection.commit()
             return added, total - added

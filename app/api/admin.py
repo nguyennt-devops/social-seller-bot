@@ -268,6 +268,7 @@ def create_admin_router(
         product_id: int,
         request: Request,
         product_format: str = Header(alias='X-Product-Format'),
+        notify: Literal['auto', 'always', 'never'] = 'auto',
         admin_id: int = Depends(authenticate),
     ):
         max_mb = await database.inventory_import_max_mb()
@@ -281,7 +282,9 @@ def create_admin_router(
             product_id,
             iter_inventory(content, product_format),
             expected_format=product_format,
-            announce_restock=not configuration.demo_mode,
+            announce_restock=False
+            if configuration.demo_mode
+            else {'auto': None, 'always': True, 'never': False}[notify],
         )
         return {'added': added, 'skipped': skipped}
 

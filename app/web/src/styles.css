@@ -1294,6 +1294,30 @@ dialog::backdrop {
   cursor: pointer;
   color: #759082;
 }
+#import-notify {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--green);
+}
+.import-notify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 16px;
+}
+label.import-notify-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin: 0;
+  cursor: pointer;
+}
 .drop-zone.dragging {
   background: #e3f2e9;
   border-color: var(--green);

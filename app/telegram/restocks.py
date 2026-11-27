@@ -27,8 +27,7 @@ logger = logging.getLogger(__name__)
 def restock_message(delivery: RestockDelivery) -> tuple[str, InlineKeyboardMarkup]:
     with using_language(delivery.language):
         text = translate(
-            '📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n'
-            '📦 Tồn kho: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>',
+            '📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n📦 Tồn kho: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>',
             p0=escape(delivery.product_name),
             p1=f'{delivery.added_quantity:,}',
             p2=f'{delivery.stock_quantity:,}',

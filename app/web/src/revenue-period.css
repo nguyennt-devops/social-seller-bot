@@ -110,9 +110,32 @@
   color: var(--green);
   font-weight: 600;
 }
+.import-product-select {
+  width: 100%;
+}
+.import-product-select .revenue-period-trigger {
+  min-height: 44px;
+}
+.import-product-select .revenue-period-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.import-product-select .revenue-period-menu {
+  max-height: min(260px, 40dvh);
+  overflow-y: auto;
+}
+.import-product-select .revenue-period-option {
+  height: auto;
+  grid-template-rows: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 767px), (pointer: coarse) {
   .revenue-period-trigger,
-  .revenue-period-option {
+  .revenue-period-option,
+  .import-product-select .revenue-period-option {
     min-height: 44px;
   }
 }

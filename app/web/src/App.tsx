@@ -407,9 +407,9 @@ export default function App() {
       );
     }
   }
-  async function importStock(file: File, product: Product) {
+  async function importStock(file: File, product: Product, notify: boolean) {
     const result = await api<{ added: number; skipped: number }>(
-      `/products/${product.id}/inventory`,
+      `/products/${product.id}/inventory${notify ? "?notify=always" : ""}`,
       {
         method: "POST",
         body: file,
@@ -986,6 +986,7 @@ export default function App() {
           products={modal.products}
           selected={modal.product}
           maxFileMb={data.overview.settings.inventory_import_max_mb}
+          demoMode={!!data.overview.demo_mode}
           save={importStock}
           close={() => setModal(undefined)}
         />

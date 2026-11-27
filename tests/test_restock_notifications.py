@@ -17,7 +17,9 @@ from app.inventory.models import InventoryAccount
 from app.runtime import start_services
 from app.storage.database import Database
 from app.storage.restocks import (
+    DELIVERIES_SQL,
     DELIVERY_LEASE_SECONDS,
+    NOTIFICATIONS_SQL,
     claim_delivery,
     finish_delivery,
     subscribe_customer,
@@ -52,13 +54,14 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
         self.directory.cleanup()
 
-    async def upload(self, quantity, *, prefix='account', product_id=None):
+    async def upload(self, quantity, *, prefix='account', product_id=None, notify=None):
         content = '\n'.join(
             f'{prefix}{index}@example.com|private-secret' for index in range(quantity)
         )
         return await self.client.post(
             f'/api/admin/products/{product_id or self.product_id}/inventory',
             content=content.encode(),
+            params={'notify': notify} if notify is not None else None,
         )
 
     async def queue(self):
@@ -75,23 +78,64 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
             )[0]
 
     async def test_threshold_counts_only_new_accounts_for_each_upload_and_product(self):
-        for quantity in (0, 1, 999, 1000):
+        for quantity in (0, 1, 999):
             response = await self.upload(quantity, prefix=f'batch{quantity}-')
             self.assertEqual(response.status_code, 400 if quantity == 0 else 200)
             self.assertEqual(await self.notification_count(), 0)
-        response = await self.upload(2001, prefix='batch1000-')
-        self.assertEqual(response.json(), {'added': 1001, 'skipped': 1000})
+        response = await self.upload(1000, prefix='batch1000-')
+        self.assertEqual(response.json(), {'added': 1000, 'skipped': 0})
         self.assertEqual(await self.notification_count(), 1)
-        response = await self.upload(2001, prefix='batch1000-')
-        self.assertEqual(response.json(), {'added': 0, 'skipped': 2001})
+        response = await self.upload(1000, prefix='batch1000-')
+        self.assertEqual(response.json(), {'added': 0, 'skipped': 1000})
         self.assertEqual(await self.notification_count(), 1)
-        response = await self.upload(3001, prefix='batch1000-')
-        self.assertEqual(response.json(), {'added': 1000, 'skipped': 2001})
-        self.assertEqual(await self.notification_count(), 1)
+        response = await self.upload(2000, prefix='batch1000-')
+        self.assertEqual(response.json(), {'added': 1000, 'skipped': 1000})
+        self.assertEqual(await self.notification_count(), 2)
         another_product = await self.database.add_product(
             'Another product', '', 450, format='Email|Password'
         )
         self.assertEqual((await self.upload(1001, product_id=another_product)).status_code, 200)
+        self.assertEqual(await self.notification_count(), 3)
+
+    async def test_admin_overrides_restock_notification_for_each_upload(self):
+        self.assertEqual((await self.upload(1, notify='always')).json()['added'], 1)
+        self.assertEqual(await self.notification_count(), 1)
+        self.assertEqual((await self.upload(1, notify='always')).json()['added'], 0)
+        self.assertEqual(await self.notification_count(), 1)
+        self.assertEqual(
+            (await self.upload(1000, prefix='silent-', notify='never')).json()['added'], 1000
+        )
+        self.assertEqual(await self.notification_count(), 1)
+
+    async def test_legacy_notification_constraint_migrates_with_delivery_progress(self):
+        async with self.database.connect() as connection:
+            await connection.execute('DROP TABLE restock_deliveries')
+            await connection.execute('DROP TABLE restock_notifications')
+            await connection.execute(
+                NOTIFICATIONS_SQL.replace('added_quantity > 0', 'added_quantity > 1000')
+            )
+            await connection.execute(DELIVERIES_SQL)
+            await connection.execute(
+                'INSERT INTO restock_notifications VALUES(7, ?, ?, 1001, 1001, 120, 1)',
+                (self.product_id, 'Previous product'),
+            )
+            await connection.execute(
+                "INSERT INTO restock_deliveries(notification_id,user_id,status) VALUES(7,1,'sent')"
+            )
+            await connection.commit()
+        await self.database.initialize()
+        await self.database.initialize()
+        self.assertEqual((await self.upload(1, notify='always')).json()['added'], 1)
+        async with self.database.connect() as connection:
+            progress = await (
+                await connection.execute(
+                    'SELECT status FROM restock_deliveries WHERE notification_id=7 AND user_id=1'
+                )
+            ).fetchone()
+            self.assertEqual(progress['status'], 'sent')
+            self.assertIsNone(
+                await (await connection.execute('PRAGMA foreign_key_check')).fetchone()
+            )
         self.assertEqual(await self.notification_count(), 2)
 
     async def test_message_matches_committed_snapshot_and_buy_button_and_language(self):
@@ -152,6 +196,8 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
             headers={'Authorization': f'Bearer {self.key}', 'X-Product-Format': 'Email|Password'},
         )
         await self.queue()
+        self.assertEqual(await self.notification_count(), 0)
+        self.assertEqual((await self.upload(1, prefix='demo-', notify='always')).status_code, 200)
         self.assertEqual(await self.notification_count(), 0)
 
     async def test_leases_survive_restart_and_prevent_competing_workers(self):

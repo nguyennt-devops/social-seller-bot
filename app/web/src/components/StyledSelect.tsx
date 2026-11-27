@@ -8,6 +8,7 @@ export default function StyledSelect<OptionValue extends string | number>({
   options,
   change,
   label,
+  id,
   icon: Icon,
   disabled = false,
   className = "",
@@ -16,6 +17,7 @@ export default function StyledSelect<OptionValue extends string | number>({
   options: { value: OptionValue; label: string }[];
   change: (value: OptionValue) => void;
   label: string;
+  id?: string;
   icon: LucideIcon;
   disabled?: boolean;
   className?: string;
@@ -24,6 +26,7 @@ export default function StyledSelect<OptionValue extends string | number>({
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const listId = useId();
   const selected = options.findIndex((option) => option.value === value);
   useEffect(() => {
@@ -42,6 +45,17 @@ export default function StyledSelect<OptionValue extends string | number>({
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
+  useEffect(() => {
+    const menu = list.current;
+    const option = menu?.children[active];
+    if (!open || !menu || !option) return;
+    const bounds = option.getBoundingClientRect();
+    const viewport = menu.getBoundingClientRect();
+    if (bounds.top < viewport.top) menu.scrollTop += bounds.top - viewport.top;
+    if (bounds.bottom > viewport.bottom) {
+      menu.scrollTop += bounds.bottom - viewport.bottom;
+    }
+  }, [active, open]);
   function choose(index: number) {
     change(options[index].value);
     setOpen(false);
@@ -50,6 +64,7 @@ export default function StyledSelect<OptionValue extends string | number>({
   return (
     <div className={`revenue-period-select ${className}`} ref={root}>
       <button
+        id={id}
         type="button"
         ref={trigger}
         className="revenue-period-trigger"
@@ -133,6 +148,7 @@ export default function StyledSelect<OptionValue extends string | number>({
       </button>
       {open && (
         <ul
+          ref={list}
           id={listId}
           role="listbox"
           aria-label={label}
