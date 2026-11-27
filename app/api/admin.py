@@ -21,13 +21,16 @@ from app.api.admin_schemas import (
     PaymentSettingsUpdate,
     ProductChanges,
     TopupDecision,
+    WarrantyRequest,
 )
 from app.api.announcements import register_announcement_routes
+from app.api.warranties import deliver_warranty, warranty_bot
 from app.api_keys import hash_api_key, valid_api_key
 from app.config import Config
 from app.errors import ShopError
 from app.inventory.txt import iter_inventory
 from app.payments.usdt_bep20 import valid_bep20_address
+from app.storage.admin_orders import list_orders
 from app.storage.database import Database
 from app.storage.overview import load_overview
 from app.storage.reconciliation import preview_target, resolve_issue
@@ -94,6 +97,7 @@ def create_admin_router(
     @router.get('/admin/overview')
     @router.get('/admin/products')
     @router.get('/admin/inventory')
+    @router.get('/admin/orders')
     @router.get('/admin/transactions')
     @router.get('/admin/settings')
     @router.get('/admin/announcements')
@@ -335,6 +339,37 @@ def create_admin_router(
         row = await database.process_topup(topup_id, admin_id, body.approve)
         background.add_task(notify, row, body.approve)
         return {'id': topup_id, 'status': 'approved' if body.approve else 'rejected'}
+
+    @router.get('/api/admin/orders')
+    async def orders(
+        status: Literal['all', 'delivered', 'undelivered'] = 'all',
+        query: str = Query(default='', max_length=100, alias='q'),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=20, ge=1, le=200),
+        admin_id: int = Depends(authenticate),
+    ):
+        return await list_orders(database, status=status, query=query, offset=offset, limit=limit)
+
+    @router.post('/api/admin/orders/{order_id}/warranty')
+    async def create_warranty(
+        order_id: str,
+        body: WarrantyRequest,
+        request: Request,
+        admin_id: int = Depends(authenticate),
+    ):
+        bot = warranty_bot(request, configuration)
+        code = await database.create_warranty_order(
+            order_id, body.quantity, str(body.request_id), admin_id
+        )
+        return await deliver_warranty(database, configuration, bot, code)
+
+    @router.post('/api/admin/orders/{order_id}/warranty/retry')
+    async def retry_warranty(
+        order_id: str, request: Request, admin_id: int = Depends(authenticate)
+    ):
+        return await deliver_warranty(
+            database, configuration, warranty_bot(request, configuration), order_id
+        )
 
     @router.get('/api/admin/transactions')
     async def all_transactions(

@@ -40,6 +40,7 @@ def create_app(
         notification_bot = (
             telegram_bot if telegram_bot is not None else Bot(configuration.bot_token)
         )
+        app.state.warranty_bot = notification_bot
         restock_notifier = RestockNotifier(database, configuration.admin_ids)
         try:
             await restock_notifier.start(notification_bot)

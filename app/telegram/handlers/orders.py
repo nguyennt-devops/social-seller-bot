@@ -24,6 +24,7 @@ from app.telegram.ui import (
     support_footer,
     user_of,
 )
+from app.telegram.warranty_message import warranty_caption
 
 
 class OrderHandlers(HandlerGroup):
@@ -117,27 +118,9 @@ class OrderHandlers(HandlerGroup):
             ) from error
 
     async def _send_delivery(self, event, order, path):
-        warranty = translate(self.configuration.warranty_text).strip()
-        if len(warranty) > 400:
-            warranty = translate('Xem mục Bảo hành trong menu chính.')
-        caption = translate(
-            '✅ <b>Mua Thành Công!</b>\n'
-            '\n'
-            '🏷 Mã đơn: <code>{p0}</code>\n'
-            '📦 Sản phẩm: {p1}\n'
-            '🔢 Số lượng: <b>{p2}</b>\n'
-            '💰 Tổng: <b>{p3}</b>\n'
-            '\n'
-            '📋 Format: <code>{p4}</code>',
-            p0=escape(order['order_id']),
-            p1=escape(order['product_name']),
-            p2=order['quantity'],
-            p3=money(order['amount']),
-            p4=escape(order['format']),
+        caption = (
+            warranty_caption(order) if order['original_order_id'] else self._purchase_caption(order)
         )
-        if warranty:
-            caption += translate('\n🛡 Bảo hành: ') + escape(warranty)
-        caption += support_footer(self.configuration)
         await send_order_document(
             event,
             FSInputFile(path, filename=path.name),
@@ -146,6 +129,29 @@ class OrderHandlers(HandlerGroup):
             protect_content=True,
         )
         await self.database.mark_delivered(order['id'])
+
+    def _purchase_caption(self, order) -> str:
+        warranty = translate(self.configuration.warranty_text).strip()
+        if len(warranty) > 400:
+            warranty = translate('Xem mục Bảo hành trong menu chính.')
+        caption = translate(
+            '✅ <b>Mua Thành Công!</b>\n'
+            '\n'
+            '🏷 <b>Mã Đơn:</b> <code>{p0}</code>\n'
+            '📦 <b>Sản Phẩm:</b> {p1}\n'
+            '🔢 <b>Số Lượng: {p2}</b>\n'
+            '💰 <b>Tổng: {p3}</b>\n'
+            '\n'
+            '📋 <b>Format:</b> <code>{p4}</code>',
+            p0=escape(order['order_id']),
+            p1=escape(order['product_name']),
+            p2=order['quantity'],
+            p3=money(order['amount']),
+            p4=escape(order['format']),
+        )
+        if warranty:
+            caption += translate('\n🛡 <b>Bảo Hành:</b> ') + escape(warranty)
+        return caption + support_footer(self.configuration)
 
     async def order(self, call: CallbackQuery):
         await self.deliver(call, int(callback_data(call).split(':')[1]))

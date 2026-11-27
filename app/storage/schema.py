@@ -56,10 +56,18 @@ CREATE TABLE IF NOT EXISTS orders (
     product_id INTEGER NOT NULL REFERENCES products(id),
     product_name TEXT NOT NULL,
     quantity INTEGER NOT NULL,
-    amount INTEGER NOT NULL CHECK(amount > 0),
+    amount INTEGER NOT NULL CHECK(amount >= 0),
     created_at INTEGER NOT NULL,
     delivered_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS order_warranties (
+    replacement_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    original_id INTEGER NOT NULL REFERENCES orders(id),
+    admin_id INTEGER NOT NULL REFERENCES users(user_id),
+    request_id TEXT NOT NULL UNIQUE,
+    sending_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_order_warranties_original ON order_warranties(original_id);
 CREATE TABLE IF NOT EXISTS topups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reference TEXT,

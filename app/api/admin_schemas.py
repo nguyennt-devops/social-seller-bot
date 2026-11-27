@@ -61,6 +61,12 @@ class BankSettingsUpdate(BaseModel):
     bank_topups_enabled: bool = Field(strict=True)
 
 
+class WarrantyRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    request_id: UUID
+    quantity: int = Field(strict=True, ge=1)
+
+
 class NewAnnouncement(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: UUID

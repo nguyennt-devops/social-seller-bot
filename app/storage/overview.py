@@ -25,7 +25,7 @@ async def load_overview(database: Database, period: RevenuePeriod, timestamp: in
             (SELECT COUNT(*) FROM topups WHERE status='pending') AS pending_topups,
             (SELECT COUNT(*) FROM pay2s_transactions WHERE {OPEN_ISSUE}) AS payment_issues,
             (SELECT COUNT(*) FROM users) AS users,
-            (SELECT COUNT(*) FROM orders) AS orders,
+            (SELECT COUNT(*) FROM orders WHERE amount>0) AS orders,
             (SELECT COALESCE(SUM(amount), 0) FROM orders) AS revenue
         """)
             ).fetchone()

@@ -133,6 +133,10 @@ tối đa 30 giây. Phiên hết hạn hoặc bị thu hồi sẽ quay về màn
   gộp theo tháng/ngày/giờ Việt Nam, tính cả kỳ hiện tại. Các kỳ không có đơn được
   hiển thị bằng 0. Đổi khoảng thời gian tải ngầm và giữ lựa chọn khi chuyển trang.
 - Sản phẩm: tạo mới; sửa giá, format, product type và ẩn/hiện; tìm kiếm, lọc trạng thái.
+- Đơn hàng hỗ trợ tìm theo mã đơn, khách hàng hoặc sản phẩm, lọc theo trạng thái giao và xem chi tiết từng đơn mua.
+  Chọn **Bảo hành** trên đơn mua để tạo đơn thay thế miễn phí từ kho cùng sản phẩm.
+  Tồn kho phải lớn hơn số lượng bảo hành. Tổng số lượng bảo hành không vượt số lượng đã mua.
+  Nếu Telegram chưa xác nhận giao hàng, mở chi tiết đơn thay thế và chọn **Gửi lại đơn bảo hành**.
 - Kho tài nguyên cho phép xem tồn theo sản phẩm và nhập file TXT UTF-8. Giới hạn dung lượng mặc định là 10 MB. Đổi dung lượng bằng khóa `config.inventory_import_max_mb` trong bảng `settings`, với giá trị là số nguyên dương tính theo MB. Trang Cấu hình và form nhập kho hiển thị giá trị từ API.
   Mỗi tài khoản một dòng, không có tiêu đề; trường trống vẫn giữ dấu `|`.
   Tài khoản trùng trong cùng sản phẩm được bỏ qua. Nếu format đã đổi trong lúc chọn file,

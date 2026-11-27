@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Package,
+  ShoppingBag,
   Settings,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -31,6 +32,12 @@ export const navigation: {
     label: "Kho tài nguyên",
     description: "Theo dõi tồn kho và bổ sung tài khoản cho cửa hàng.",
     icon: Boxes,
+  },
+  {
+    id: "orders",
+    label: "Đơn hàng",
+    description: "Tra cứu đơn mua và theo dõi tình trạng giao hàng.",
+    icon: ShoppingBag,
   },
   {
     id: "transactions",

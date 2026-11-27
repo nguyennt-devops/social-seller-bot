@@ -6,6 +6,7 @@ import {
 } from "./dashboard/OverviewWidgets";
 import SettingsView from "./settings/SettingsView";
 import Announcements from "./announcements/Announcements";
+import Orders from "./Orders";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -868,6 +869,13 @@ export default function App() {
                         )}
                       </section>
                     </>
+                  )}
+                  {view === "orders" && (
+                    <Orders
+                      api={api}
+                      refreshVersion={version}
+                      demoMode={!!data.overview.demo_mode}
+                    />
                   )}
                   {view === "transactions" && (
                     <Transactions

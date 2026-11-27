@@ -1,4 +1,5 @@
 {
+  "🛡 <b>Đơn Bảo Hành!</b>\n\n🏷 <b>Mã Đơn Bảo Hành:</b> <code>{p0}</code>\n🧾 <b>Đơn Mua Gốc:</b> <code>{p1}</code>\n\n📦 <b>Sản Phẩm:</b> {p2}\n🔢 <b>Số Lượng: {p3}</b>\n\n📎 Mở file đính kèm để nhận tài khoản thay thế. Bạn có thể tải lại đơn trong /history.": "🛡 <b>Warranty Order!</b>\n\n🏷 <b>Warranty Order:</b> <code>{p0}</code>\n🧾 <b>Original Order:</b> <code>{p1}</code>\n\n📦 <b>Product:</b> {p2}\n🔢 <b>Quantity: {p3}</b>\n\n📎 Open the attachment to get your replacement accounts. You can download the order again from /history.",
   "Lệnh không tồn tại.": "Unknown command.",
   "📦 <b>{p0}</b>\n➕ Thêm: <b>{p1}</b>\n📦 Tồn kho: <b>{p2}</b>\n💵 Giá: <b>{p3}đ</b>": "📦 <b>{p0}</b>\n➕ Added: <b>{p1}</b>\n📦 Current stock: <b>{p2}</b>\n💵 Price: <b>{p3} VND</b>",
   "🛒 Mua ngay": "🛒 Buy now",
@@ -82,8 +83,8 @@
   "← Chọn Lại": "← Choose Again",
   "Chưa thể tải hàng. Vui lòng gửi mã đơn cho hỗ trợ.": "Download is currently unavailable. Please send your order ID to support.",
   "Xem mục Bảo hành trong menu chính.": "See Warranty in the main menu.",
-  "✅ <b>Mua Thành Công!</b>\n\n🏷 Mã đơn: <code>{p0}</code>\n📦 Sản phẩm: {p1}\n🔢 Số lượng: <b>{p2}</b>\n💰 Tổng: <b>{p3}</b>\n\n📋 Format: <code>{p4}</code>": "✅ <b>Purchase Successful!</b>\n\n🏷 Order ID: <code>{p0}</code>\n📦 Product: {p1}\n🔢 Quantity: <b>{p2}</b>\n💰 Total: <b>{p3}</b>\n\n📋 Format: <code>{p4}</code>",
-  "\n🛡 Bảo hành: ": "\n🛡 Warranty: ",
+  "✅ <b>Mua Thành Công!</b>\n\n🏷 <b>Mã Đơn:</b> <code>{p0}</code>\n📦 <b>Sản Phẩm:</b> {p1}\n🔢 <b>Số Lượng: {p2}</b>\n💰 <b>Tổng: {p3}</b>\n\n📋 <b>Format:</b> <code>{p4}</code>": "✅ <b>Purchase Successful!</b>\n\n🏷 <b>Order ID:</b> <code>{p0}</code>\n📦 <b>Product:</b> {p1}\n🔢 <b>Quantity: {p2}</b>\n💰 <b>Total: {p3}</b>\n\n📋 <b>Format:</b> <code>{p4}</code>",
+  "\n🛡 <b>Bảo Hành:</b> ": "\n🛡 <b>Warranty:</b> ",
   "🧾 <b>Lịch Sử Mua</b>": "🧾 <b>Purchase History</b>",
   "Đã giao": "Delivered",
   "Chờ tải hàng": "Awaiting download",

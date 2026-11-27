@@ -4,8 +4,11 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import httpx
+from aiogram.exceptions import TelegramNetworkError
+from aiogram.methods import SendDocument
 
 from app.api.application import create_app
 from app.config import Config
@@ -45,6 +48,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             ('GET', '/auth/session', None),
             ('GET', '/overview', None),
             ('GET', '/products', None),
+            ('GET', '/orders', None),
             ('GET', '/topups', None),
             ('GET', '/payment-issues', None),
             ('POST', '/products', {'name': 'Test', 'price': 1}),
@@ -92,6 +96,92 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(response.status_code, expected)
         self.assertEqual(len(await self.database.products(False, limit=-1)), 1)
+
+    async def test_orders_search_filter_and_paginate_without_inventory_credentials(self):
+        await self.upload(b'first@example.com|sample-secret\nsecond@example.com|sample-secret')
+        topup = await self.database.create_topup(1, 100000)
+        await self.database.process_topup(topup['id'], 999, True)
+        orders = []
+        for _ in range(2):
+            quote = await self.database.create_quote(1, self.product_id, 1)
+            orders.append(await self.database.checkout(1, quote['token']))
+        await self.database.mark_delivered(orders[0]['id'])
+
+        path = '/api/admin/orders'
+        first = await self.client.get(path, params={'limit': 1, 'q': '@user1'}, headers=self.auth)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertNotIn('sample-secret', first.text)
+        self.assertEqual(first.json()['total'], 2)
+        self.assertTrue(first.json()['has_more'])
+        self.assertEqual(first.json()['items'][0]['order_id'], orders[1]['order_id'])
+        next_page = await self.client.get(path, params={'limit': 1, 'offset': 1}, headers=self.auth)
+        self.assertFalse(next_page.json()['has_more'])
+        self.assertEqual(next_page.json()['items'][0]['order_id'], orders[0]['order_id'])
+        for status, order in zip(('delivered', 'undelivered'), orders):
+            filtered = await self.client.get(
+                path, params={'status': status, 'q': order['order_id'].lower()}, headers=self.auth
+            )
+            self.assertEqual(filtered.json()['total'], 1)
+            self.assertEqual(filtered.json()['items'][0]['order_id'], order['order_id'])
+
+    async def test_warranty_reserves_stock_without_debit_and_retries_the_same_order(self):
+        self.app.state.warranty_bot = AsyncMock()
+        send = self.app.state.warranty_bot.send_document
+        send.side_effect = [
+            TelegramNetworkError(
+                method=SendDocument(chat_id=1, document='test'), message='offline'
+            ),
+            None,
+        ]
+        response = await self.upload(
+            b'one@example.com|secret\ntwo@example.com|secret\nthree@example.com|secret'
+        )
+        self.assertEqual(response.status_code, 200)
+        topup = await self.database.create_topup(1, 100000)
+        await self.database.process_topup(topup['id'], 999, True)
+        quote = await self.database.create_quote(1, self.product_id, 2)
+        original = await self.database.checkout(1, quote['token'])
+        path = f'/api/admin/orders/{original["order_id"]}/warranty'
+        request = {'quantity': 1, 'request_id': str(uuid4())}
+        denied = await self.client.post(path, json=request, headers=self.auth)
+        self.assertEqual(denied.status_code, 409)
+        self.assertEqual(denied.json()['error']['code'], 'out_of_stock')
+        send.assert_not_awaited()
+        await self.upload(b'four@example.com|secret\nfive@example.com|secret')
+        first = await self.client.post(path, json=request, headers=self.auth)
+        self.assertEqual(first.status_code, 200, first.text)
+        code = first.json()['order_id']
+        self.assertFalse(first.json()['delivered'])
+        self.assertEqual(
+            (await self.client.post(path, json=request, headers=self.auth)).json(),
+            {'order_id': code, 'delivered': True},
+        )
+        self.assertEqual(
+            (
+                await self.client.post(
+                    f'/api/admin/orders/{code}/warranty/retry', headers=self.auth
+                )
+            ).json(),
+            {'order_id': code, 'delivered': True},
+        )
+        self.assertEqual([attempt.args[0] for attempt in send.await_args_list], [1, 1])
+        sent = send.await_args.kwargs
+        self.assertIn('<b>Đơn Bảo Hành!</b>', sent['caption'])
+        self.assertIn(original['order_id'], sent['caption'])
+        self.assertIn(code, sent['caption'])
+        self.assertNotIn('Chi phí', sent['caption'])
+        self.assertEqual(sent['reply_markup'].inline_keyboard[0][0].callback_data, 'menu:home')
+        replacement, accounts = await self.database.order(code, 1)
+        self.assertEqual((replacement['amount'], replacement['quantity'], len(accounts)), (0, 1, 1))
+        self.assertEqual((await self.database.user(1))['balance'], 50000)
+        self.assertEqual((await self.database.product(self.product_id))['stock'], 2)
+        listing = (await self.client.get('/api/admin/orders', headers=self.auth)).json()['items']
+        self.assertEqual(listing[0]['original_order_id'], original['order_id'])
+        self.assertEqual(listing[1]['warranty_remaining'], 1)
+        excessive = await self.client.post(
+            path, json={'quantity': 2, 'request_id': str(uuid4())}, headers=self.auth
+        )
+        self.assertEqual(excessive.json()['error']['code'], 'warranty_quantity')
 
     async def test_verify_accepts_only_an_existing_admin_key(self):
         response = await self.client.post('/api/admin/auth/verify', headers=self.auth)
@@ -682,7 +772,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
             '<html><script src="/admin/assets/index.js"></script></html>', encoding='utf-8'
         )
         with patch('app.api.admin.ASSETS', frontend):
-            for path in ('overview', 'products', 'inventory', 'transactions', 'settings'):
+            for path in ('overview', 'products', 'inventory', 'orders', 'transactions', 'settings'):
                 response = await self.client.get(f'/admin/{path}')
                 self.assertEqual(response.status_code, 200)
                 self.assertIn('/admin/assets/index.js', response.text)

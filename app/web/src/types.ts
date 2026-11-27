@@ -113,6 +113,7 @@ export type View =
   | "products"
   | "inventory"
   | "transactions"
+  | "orders"
   | "announcements"
   | "settings";
 

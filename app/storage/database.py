@@ -914,11 +914,30 @@ class Database:
         ).fetchone()
         if product is None or not product['active'] or product['price'] != quote['unit_price']:
             raise ShopError('Sản phẩm đã thay đổi. Vui lòng chọn lại để xem giá mới.')
+        item_ids = await self._inventory_for_order(connection, product, quote['quantity'])
+        amount = product['price'] * quote['quantity']
+        user = await (
+            await connection.execute('SELECT * FROM users WHERE user_id=?', (user_id,))
+        ).fetchone()
+        if user is None:
+            raise ShopError('Chưa có tài khoản ví. Vui lòng dùng /start rồi thử lại.')
+        if user['balance'] < amount:
+            raise ShopError(
+                'Số dư không đủ. Vui lòng dùng /topup để nạp tiền.', 'insufficient_balance', 402
+            )
+        order = await self._insert_order(connection, user_id, token, product, item_ids, amount)
+        await connection.execute(
+            'UPDATE users SET balance=balance-?, total_spent=total_spent+? WHERE user_id=?',
+            (amount, amount, user_id),
+        )
+        return order
+
+    async def _inventory_for_order(self, connection, product, quantity):
         cursor = await connection.execute(
             """
             SELECT * FROM inventory WHERE product_id=? AND order_id IS NULL ORDER BY id LIMIT ?
         """,
-            (product['id'], quote['quantity']),
+            (product['id'], quantity),
         )
         item_ids = []
         raw_size = 0
@@ -942,18 +961,12 @@ class Database:
             ) from error
         finally:
             await cursor.close()
-        if len(item_ids) < quote['quantity']:
+        if len(item_ids) < quantity:
             raise ShopError('Không đủ hàng. Vui lòng chọn số lượng ít hơn.', 'out_of_stock', 409)
-        amount = product['price'] * quote['quantity']
-        user = await (
-            await connection.execute('SELECT * FROM users WHERE user_id=?', (user_id,))
-        ).fetchone()
-        if user is None:
-            raise ShopError('Chưa có tài khoản ví. Vui lòng dùng /start rồi thử lại.')
-        if user['balance'] < amount:
-            raise ShopError(
-                'Số dư không đủ. Vui lòng dùng /topup để nạp tiền.', 'insufficient_balance', 402
-            )
+        return item_ids
+
+    async def _insert_order(self, connection, user_id, token, product, item_ids, amount):
+        quantity = len(item_ids)
         created_at = int(time.time())
         public_order_id = await self._available_order_id(connection, created_at)
         cursor = await connection.execute(
@@ -967,7 +980,7 @@ class Database:
                 user_id,
                 product['id'],
                 product['name'],
-                quote['quantity'],
+                quantity,
                 amount,
                 created_at,
                 product['format'],
@@ -978,16 +991,122 @@ class Database:
             'UPDATE inventory SET order_id=? WHERE id=?',
             [(order_primary_key, item_id) for item_id in item_ids],
         )
-        await connection.execute(
-            'UPDATE users SET balance=balance-?, total_spent=total_spent+? WHERE user_id=?',
-            (amount, amount, user_id),
-        )
         order = await (
             await connection.execute('SELECT * FROM orders WHERE id=?', (order_primary_key,))
         ).fetchone()
         if order is None:
             raise RuntimeError('Created order could not be read')
         return order
+
+    async def create_warranty_order(
+        self, original_code: str, quantity: int, request_id: str, admin_id: int
+    ):
+        async with self.connect() as connection:
+            await connection.execute('BEGIN IMMEDIATE')
+            original = await (
+                await connection.execute(
+                    """SELECT o.* FROM orders o
+                LEFT JOIN order_warranties w ON w.replacement_id=o.id
+                WHERE o.order_id=? AND w.replacement_id IS NULL""",
+                    (original_code,),
+                )
+            ).fetchone()
+            if original is None:
+                raise ShopError('Không tìm thấy đơn mua gốc.', 'order_not_found', 404)
+            existing = await (
+                await connection.execute(
+                    """SELECT w.original_id, w.admin_id, o.order_id, o.quantity
+                FROM order_warranties w JOIN orders o ON o.id=w.replacement_id
+                WHERE w.request_id=?""",
+                    (request_id,),
+                )
+            ).fetchone()
+            if existing:
+                if (existing['original_id'], existing['admin_id'], existing['quantity']) != (
+                    original['id'],
+                    admin_id,
+                    quantity,
+                ):
+                    raise ShopError(
+                        'Mã yêu cầu đã được dùng cho lần bảo hành khác.', 'warranty_conflict', 409
+                    )
+                return existing['order_id']
+            used = await (
+                await connection.execute(
+                    """SELECT COALESCE(SUM(o.quantity), 0) FROM order_warranties w
+                JOIN orders o ON o.id=w.replacement_id WHERE w.original_id=?""",
+                    (original['id'],),
+                )
+            ).fetchone()
+            if not 1 <= quantity <= min(BOT_MAX_QUANTITY, original['quantity'] - used[0]):
+                raise ShopError(
+                    'Số lượng vượt quá số tài khoản còn có thể bảo hành của đơn.',
+                    'warranty_quantity',
+                    409,
+                )
+            stock = await (
+                await connection.execute(
+                    'SELECT COUNT(*) FROM inventory WHERE product_id=? AND order_id IS NULL',
+                    (original['product_id'],),
+                )
+            ).fetchone()
+            if stock[0] <= quantity:
+                raise ShopError(
+                    'Tồn kho phải lớn hơn số tài khoản cần bảo hành.', 'out_of_stock', 409
+                )
+            product = {
+                'id': original['product_id'],
+                'name': original['product_name'],
+                'format': original['format'],
+            }
+            item_ids = await self._inventory_for_order(connection, product, quantity)
+            token = secrets.token_hex(12)
+            await connection.execute(
+                'INSERT INTO quotes(token,user_id,product_id,quantity,unit_price,expires_at) VALUES(?,?,?,?,?,?)',
+                (token, original['user_id'], product['id'], quantity, 0, 0),
+            )
+            order = await self._insert_order(
+                connection, original['user_id'], token, product, item_ids, 0
+            )
+            await connection.execute(
+                'INSERT INTO order_warranties(replacement_id,original_id,admin_id,request_id) VALUES(?,?,?,?)',
+                (order['id'], original['id'], admin_id, request_id),
+            )
+            await connection.commit()
+            return order['order_id']
+
+    @asynccontextmanager
+    async def warranty_delivery(self, code: str):
+        async with self.connect() as connection:
+            await connection.execute('BEGIN IMMEDIATE')
+            row = await (
+                await connection.execute(
+                    """SELECT o.id, o.user_id, o.delivered_at, w.sending_until
+                FROM order_warranties w JOIN orders o ON o.id=w.replacement_id WHERE o.order_id=?""",
+                    (code,),
+                )
+            ).fetchone()
+            if row is None:
+                raise ShopError('Không tìm thấy đơn bảo hành.', 'order_not_found', 404)
+            if row['delivered_at'] is None:
+                now = int(time.time())
+                if row['sending_until'] > now:
+                    raise ShopError('Đơn bảo hành đang được gửi.', 'order_in_progress', 409)
+                await connection.execute(
+                    'UPDATE order_warranties SET sending_until=? WHERE replacement_id=?',
+                    (now + 300, row['id']),
+                )
+            await connection.commit()
+        try:
+            yield row
+        finally:
+            if row['delivered_at'] is None:
+                async with self.connect() as connection:
+                    await connection.execute(
+                        'UPDATE order_warranties SET sending_until=0 WHERE replacement_id=? AND sending_until=?',
+                        (row['id'], now + 300),
+                    )
+                    await connection.commit()
 
     async def get_or_create_api_key(self, user_id: int) -> str:
         if self._key_vault is None:
@@ -1132,7 +1251,11 @@ class Database:
         async with self.connect() as connection:
             row = await (
                 await connection.execute(
-                    f'SELECT * FROM orders WHERE {column}=? AND user_id=?', (order_id, user_id)
+                    f"""SELECT o.*, original.order_id AS original_order_id FROM orders o
+                    LEFT JOIN order_warranties w ON w.replacement_id=o.id
+                    LEFT JOIN orders original ON original.id=w.original_id
+                    WHERE o.{column}=? AND o.user_id=?""",
+                    (order_id, user_id),
                 )
             ).fetchone()
             if not row:

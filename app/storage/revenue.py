@@ -42,7 +42,7 @@ async def revenue_series(connection: aiosqlite.Connection, period: RevenuePeriod
         await connection.execute(
             f"""SELECT strftime('{sql_format}', created_at, 'unixepoch', '+7 hours') AS bucket,
                 SUM(amount) AS revenue, COUNT(*) AS orders FROM orders
-                WHERE created_at >= ? AND created_at <= ? GROUP BY bucket""",
+                WHERE amount>0 AND created_at >= ? AND created_at <= ? GROUP BY bucket""",
             (int(dates[0].timestamp()), now),
         )
     ).fetchall()

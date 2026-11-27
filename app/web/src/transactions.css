@@ -92,6 +92,17 @@
   padding-right: 38px;
   width: 100%;
 }
+.order-search-controls {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  max-width: 520px;
+  min-width: 0;
+  gap: 8px;
+}
+.order-search-controls .button {
+  flex-shrink: 0;
+}
 .transaction-clear {
   position: absolute;
   right: 5px;
@@ -127,6 +138,31 @@
 }
 .transaction-table th:last-child {
   width: 104px;
+}
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.order-actions .button {
+  white-space: nowrap;
+}
+@media (min-width: 1025px) {
+  .order-table th:first-child {
+    width: 16%;
+  }
+  .order-table th:nth-child(2) {
+    width: 15%;
+  }
+  .order-table th:nth-child(3) {
+    width: 17%;
+  }
+  .order-table th:nth-child(4) {
+    width: 12%;
+  }
+  .order-table th:last-child {
+    width: clamp(104px, 15vw, 182px);
+  }
 }
 .transaction-table td {
   vertical-align: middle;
@@ -224,6 +260,12 @@
   .transaction-search-row .search-field {
     max-width: none;
     flex-basis: 100%;
+  }
+  .order-search-controls {
+    flex-basis: 100%;
+  }
+  .transaction-search-row .order-search-controls .search-field {
+    flex-basis: 0;
   }
   .transaction-clear {
     min-height: 44px;

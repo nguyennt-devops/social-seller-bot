@@ -2,6 +2,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
   ) {
     super(message);
   }
@@ -79,6 +80,7 @@ export async function request<ResponseBody>(
     throw new ApiError(
       body?.error?.message ?? "Thao tác chưa thành công. Vui lòng thử lại.",
       response.status,
+      body?.error?.code,
     );
   return body as ResponseBody;
 }

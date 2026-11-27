@@ -28,6 +28,7 @@ class SchemaMigrations:
     async def apply(self):
         async with self.database.connect() as connection:
             await connection.executescript(BASE_SCHEMA_SQL)
+            await self._allow_zero_amount_orders(connection)
             await self._init_user_language(connection)
             await self._migrate_quote_quantity(connection)
             await self._init_inventory(connection)
@@ -48,6 +49,51 @@ class SchemaMigrations:
             await initialize_restock_schema(connection)
             await initialize_announcement_schema(connection)
             await connection.commit()
+
+    async def _allow_zero_amount_orders(self, connection: aiosqlite.Connection):
+        await connection.execute('PRAGMA foreign_keys=OFF')
+        try:
+            await connection.execute('BEGIN IMMEDIATE')
+            schema = await (
+                await connection.execute(
+                    "SELECT sql FROM sqlite_schema WHERE type='table' AND name='orders'"
+                )
+            ).fetchone()
+            original = schema['sql']
+            replacement = re.sub(
+                r'CHECK\s*\(\s*amount\s*>\s*0\s*\)', 'CHECK(amount >= 0)', original, flags=re.I
+            )
+            if original != replacement:
+                objects = await (
+                    await connection.execute(
+                        "SELECT sql FROM sqlite_schema WHERE tbl_name='orders' AND type IN ('index','trigger') AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+                await connection.execute(
+                    re.sub(
+                        r'^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`\[]?orders["`\]]?',
+                        'CREATE TABLE orders_rebuild',
+                        replacement,
+                        count=1,
+                        flags=re.I,
+                    )
+                )
+                await connection.execute('INSERT INTO orders_rebuild SELECT * FROM orders')
+                await connection.execute("""UPDATE sqlite_sequence SET seq=MAX(seq,
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name='orders'), 0))
+                    WHERE name='orders_rebuild'""")
+                await connection.execute('DROP TABLE orders')
+                await connection.execute('ALTER TABLE orders_rebuild RENAME TO orders')
+                for item in objects:
+                    await connection.execute(item['sql'])
+                if await (await connection.execute('PRAGMA foreign_key_check')).fetchone():
+                    raise RuntimeError('Order migration violated foreign keys')
+            await connection.commit()
+        except BaseException:
+            await connection.rollback()
+            raise
+        finally:
+            await connection.execute('PRAGMA foreign_keys=ON')
 
     async def _init_topup_methods(self, connection: aiosqlite.Connection):
         columns = {
