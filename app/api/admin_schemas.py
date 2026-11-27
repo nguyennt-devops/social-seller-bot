@@ -65,6 +65,7 @@ class NewAnnouncement(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: UUID
     text: str = Field(default='', max_length=12000)
+    bold_ranges: list[tuple[int, int]] = Field(default_factory=list, max_length=6000)
     image_data_url: str | None = Field(default=None, max_length=12 * 1024 * 1024)
 
     @field_validator('text')

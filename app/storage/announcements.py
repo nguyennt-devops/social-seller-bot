@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import time
 from typing import TYPE_CHECKING
@@ -23,10 +24,16 @@ async def initialize_announcement_schema(connection: aiosqlite.Connection) -> No
         payload_hash TEXT NOT NULL,
         created_by INTEGER NOT NULL,
         text TEXT NOT NULL,
+        bold_ranges TEXT NOT NULL DEFAULT '[]',
         image BLOB,
         image_file_id TEXT,
         created_at INTEGER NOT NULL
     )""")
+    columns = await (await connection.execute('PRAGMA table_info(announcements)')).fetchall()
+    if all(column['name'] != 'bold_ranges' for column in columns):
+        await connection.execute(
+            "ALTER TABLE announcements ADD COLUMN bold_ranges TEXT NOT NULL DEFAULT '[]'"
+        )
     await connection.execute("""CREATE TABLE IF NOT EXISTS announcement_deliveries (
         announcement_id INTEGER NOT NULL REFERENCES announcements(id),
         user_id INTEGER NOT NULL REFERENCES users(user_id),
@@ -67,8 +74,13 @@ async def enqueue_announcement(
     admin_ids: frozenset[int],
     text: str,
     image: bytes | None,
+    bold_ranges: list[tuple[int, int]] | None = None,
 ) -> int:
-    payload_hash = hashlib.sha256(text.encode() + b'\0' + (image or b'')).hexdigest()
+    formatting = json.dumps(bold_ranges or [])
+    payload = hashlib.sha256(text.encode() + b'\0' + (image or b''))
+    if bold_ranges:
+        payload.update(b'\0' + formatting.encode())
+    payload_hash = payload.hexdigest()
     async with database.connect() as connection:
         await connection.execute('BEGIN IMMEDIATE')
         existing = await (
@@ -94,8 +106,8 @@ async def enqueue_announcement(
         if not recipients:
             raise ShopError('Chưa có khách hàng để nhận thông báo.', 'empty_audience', 422)
         cursor = await connection.execute(
-            'INSERT INTO announcements(request_id,payload_hash,created_by,text,image,created_at) VALUES(?,?,?,?,?,?)',
-            (request_id, payload_hash, admin_id, text, image, int(time.time())),
+            'INSERT INTO announcements(request_id,payload_hash,created_by,text,image,created_at,bold_ranges) VALUES(?,?,?,?,?,?,?)',
+            (request_id, payload_hash, admin_id, text, image, int(time.time()), formatting),
         )
         announcement_id = cursor.lastrowid
         await connection.execute(
@@ -111,7 +123,7 @@ async def list_announcements(database: Database, announcement_id: int | None = N
     async with database.connect() as connection:
         rows = await (
             await connection.execute(
-                """SELECT announcement.id, announcement.text, announcement.created_at,
+                """SELECT announcement.id, announcement.text, announcement.created_at, announcement.bold_ranges,
                 announcement.created_by, announcement.image IS NOT NULL AS has_image,
                 COUNT(delivery.user_id) AS total,
                 COALESCE(SUM(delivery.status='sent'),0) AS sent,
@@ -124,7 +136,7 @@ async def list_announcements(database: Database, announcement_id: int | None = N
                 (announcement_id, announcement_id),
             )
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [{**dict(row), 'bold_ranges': json.loads(row['bold_ranges'])} for row in rows]
 
 
 async def announcement_image(database: Database, announcement_id: int) -> bytes:
@@ -145,7 +157,7 @@ async def claim_announcement(database: Database, now: float | None = None) -> di
         await connection.execute('BEGIN IMMEDIATE')
         row = await (
             await connection.execute(
-                """SELECT announcement.id, announcement.text,
+                """SELECT announcement.id, announcement.text, announcement.bold_ranges,
                 announcement.image IS NOT NULL AS has_image,
                 CASE WHEN announcement.image_file_id IS NULL THEN announcement.image END AS image,
                 announcement.image_file_id, delivery.user_id, delivery.next_part, delivery.attempts

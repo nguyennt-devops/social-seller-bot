@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  Bold,
   Check,
   ImagePlus,
   LoaderCircle,
@@ -11,6 +12,8 @@ import {
 } from "lucide-react";
 import { formatNumber, formatTimestamp, getErrorMessage } from "../formatting";
 import type { Announcement } from "../types";
+import { boldMarks, boldRanges, readBoldClipboard, renderBold } from "./bold";
+import type { BoldRange } from "./bold";
 import "./announcements.css";
 
 type AnnouncementHistory = { items: Announcement[]; audience: number };
@@ -40,6 +43,8 @@ export default function Announcements({
 }) {
   const [history, setHistory] = useState<AnnouncementHistory>();
   const [text, setText] = useState("");
+  const [ranges, setRanges] = useState<BoldRange[]>([]);
+  const content = useRef<HTMLTextAreaElement>(null);
   const [image, setImage] = useState<File>();
   const [imagePreview, setImagePreview] = useState("");
   const [sending, setSending] = useState(false);
@@ -49,6 +54,11 @@ export default function Announcements({
   const [version, setVersion] = useState(0);
   const requestId = useRef(crypto.randomUUID());
   const imageInput = useRef<HTMLInputElement>(null);
+  const trimmed = text.trim();
+  const leading = text.length - text.trimStart().length;
+  const previewRanges = boldRanges(
+    boldMarks(text.length, ranges).slice(leading, leading + trimmed.length),
+  );
 
   useEffect(() => {
     if (!image) {
@@ -97,6 +107,56 @@ export default function Announcements({
     setSuccess("");
   }
 
+  function editText(next: string) {
+    let start = 0;
+    while (
+      start < text.length &&
+      start < next.length &&
+      text[start] === next[start]
+    )
+      start++;
+    let end = text.length;
+    let nextEnd = next.length;
+    while (
+      end > start &&
+      nextEnd > start &&
+      text[end - 1] === next[nextEnd - 1]
+    ) {
+      end--;
+      nextEnd--;
+    }
+    const marks = boldMarks(text.length, ranges);
+    const inherited = marks[start - 1] && marks[end];
+    const nextMarks = [
+      ...marks.slice(0, start),
+      ...Array<boolean>(nextEnd - start).fill(Boolean(inherited)),
+      ...marks.slice(end),
+    ];
+    let offset = 0;
+    for (const character of next) {
+      if (character.length === 2) {
+        nextMarks[offset] = nextMarks[offset + 1] =
+          nextMarks[offset] || nextMarks[offset + 1];
+      }
+      offset += character.length;
+    }
+    setRanges(boldRanges(nextMarks));
+    changeDraft();
+    setText(next);
+  }
+
+  function toggleBold() {
+    const editor = content.current;
+    if (!editor) return;
+    const { selectionStart: start, selectionEnd: end } = editor;
+    editor.focus();
+    if (start === end) return;
+    const marks = boldMarks(text.length, ranges);
+    marks.fill(!marks.slice(start, end).every(Boolean), start, end);
+    changeDraft();
+    setRanges(boldRanges(marks));
+  }
+
   function chooseImage(file?: File) {
     if (!file) return;
     if (!imageTypes.includes(file.type) || file.size > 8 * 1024 * 1024) {
@@ -120,7 +180,8 @@ export default function Announcements({
         method: "POST",
         body: JSON.stringify({
           request_id: requestId.current,
-          text: text.trim(),
+          text: trimmed,
+          ...(previewRanges.length ? { bold_ranges: previewRanges } : {}),
           image_data_url: image ? await readImage(image) : null,
         }),
       });
@@ -138,6 +199,7 @@ export default function Announcements({
         `Đã xếp lịch gửi thông báo đến ${formatNumber(created.total)} khách hàng.`,
       );
       setText("");
+      setRanges([]);
       setImage(undefined);
       requestId.current = crypto.randomUUID();
       if (imageInput.current) imageInput.current.value = "";
@@ -157,11 +219,12 @@ export default function Announcements({
         </span>
         <div>
           <strong>
-            {history ? formatNumber(history.audience) : "…"} khách hàng nhận
+            {history ? formatNumber(history.audience) : "…"} Khách hàng nhận
             thông báo
           </strong>
           <p>
-            Gửi đến toàn bộ khách đã tương tác với bot, không bao gồm quản trị viên.
+            Gửi đến toàn bộ khách đã tương tác với bot, không bao gồm quản trị
+            viên.
           </p>
         </div>
         <span className="small-chip">Telegram</span>
@@ -195,15 +258,67 @@ export default function Announcements({
             <fieldset disabled={sending}>
               <div className="form-field">
                 <label htmlFor="announcement-content">Nội dung</label>
+                <div className="announcement-formatting">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={toggleBold}
+                  >
+                    <Bold size={16} aria-hidden="true" />
+                    In đậm
+                  </button>
+                  <span>
+                    Bôi đen đoạn cần định dạng hoặc dán chữ đã in đậm.
+                  </span>
+                </div>
                 <textarea
+                  ref={content}
                   id="announcement-content"
                   rows={10}
                   maxLength={12000}
                   value={text}
                   placeholder="Nhập nội dung bạn muốn gửi đến khách hàng…"
-                  onChange={(event) => {
+                  onChange={(event) => editText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      (event.ctrlKey || event.metaKey) &&
+                      event.key.toLowerCase() === "b" &&
+                      event.currentTarget.selectionStart !==
+                        event.currentTarget.selectionEnd
+                    ) {
+                      event.preventDefault();
+                      toggleBold();
+                    }
+                  }}
+                  onPaste={(event) => {
+                    const html = event.clipboardData.getData("text/html");
+                    if (!html) return;
+                    const pasted = readBoldClipboard(html);
+                    if (!pasted.marks.some(Boolean)) return;
+                    const editor = event.currentTarget;
+                    const { selectionStart: start, selectionEnd: end } = editor;
+                    const available = 12000 - (text.length - (end - start));
+                    let inserted = pasted.text.slice(0, available);
+                    if (/[\uD800-\uDBFF]$/.test(inserted))
+                      inserted = inserted.slice(0, -1);
+                    event.preventDefault();
+                    const marks = boldMarks(text.length, ranges);
+                    setRanges(
+                      boldRanges([
+                        ...marks.slice(0, start),
+                        ...pasted.marks.slice(0, inserted.length),
+                        ...marks.slice(end),
+                      ]),
+                    );
                     changeDraft();
-                    setText(event.target.value);
+                    setText(text.slice(0, start) + inserted + text.slice(end));
+                    requestAnimationFrame(() =>
+                      editor.setSelectionRange(
+                        start + inserted.length,
+                        start + inserted.length,
+                      ),
+                    );
                   }}
                 />
                 <div className="announcement-input-footer">
@@ -305,10 +420,11 @@ export default function Announcements({
               <div
                 className={`announcement-preview-text ${!text.trim() ? "placeholder" : ""}`}
               >
-                {text.trim() ||
-                  (image
+                {trimmed
+                  ? renderBold(trimmed, previewRanges)
+                  : image
                     ? "Ảnh đính kèm sẽ được gửi đến khách hàng."
-                    : "Nội dung thông báo của bạn sẽ hiển thị tại đây.")}
+                    : "Nội dung thông báo của bạn sẽ hiển thị tại đây."}
               </div>
               <span className="announcement-preview-time">
                 {new Date().toLocaleTimeString("vi-VN", {
@@ -352,7 +468,11 @@ export default function Announcements({
                     {item.has_image ? "Ảnh và thông báo" : "Thông báo văn bản"}{" "}
                     · #{item.id}
                   </span>
-                  <p>{item.text || "Thông báo chỉ có ảnh"}</p>
+                  <p>
+                    {item.text
+                      ? renderBold(item.text, item.bold_ranges)
+                      : "Thông báo chỉ có ảnh"}
+                  </p>
                   <time>{formatTimestamp(item.created_at)}</time>
                 </div>
                 <div className="announcement-delivery">

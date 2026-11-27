@@ -89,6 +89,39 @@ class AnnouncementTests(unittest.IsolatedAsyncioTestCase):
             all(item['sent'] == 2 and item['pending'] == 0 for item in history['items'])
         )
 
+    async def test_bold_ranges_survive_trimming_and_caption_split(self):
+        body = {
+            'request_id': str(uuid4()),
+            'text': '  🛒' + 'a' * 1024 + '<b>literal</b>  ',
+            'bold_ranges': [[2, 1028]],
+            'image_data_url': image_data_url(),
+        }
+        first = await self.client.post('/api/admin/announcements', json=body)
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(first.json()['bold_ranges'], [[0, 1026]])
+        invalid = await self.client.post(
+            '/api/admin/announcements', json={**body, 'bold_ranges': [[3, 5]]}
+        )
+        self.assertEqual(invalid.status_code, 422)
+        conflict = await self.client.post(
+            '/api/admin/announcements', json={**body, 'bold_ranges': []}
+        )
+        self.assertEqual(conflict.status_code, 409)
+        await self.notifier.deliver_next(self.bot)
+        await self.notifier.deliver_next(self.bot)
+        caption = self.bot.send_photo.await_args.kwargs
+        message = self.bot.send_message.await_args
+        self.assertEqual(
+            [(e.type, e.offset, e.length) for e in caption['caption_entities']],
+            [('bold', 0, 1024)],
+        )
+        self.assertEqual(
+            [(e.type, e.offset, e.length) for e in message.kwargs['entities']],
+            [('bold', 0, 2)],
+        )
+        self.assertEqual(message.args[1], 'aa<b>literal</b>')
+        self.assertIsNone(message.kwargs['parse_mode'])
+
     async def test_idempotency_prevents_duplicate_campaign_and_rejects_changed_payload(self):
         request_id = str(uuid4())
         first, second = await asyncio.gather(

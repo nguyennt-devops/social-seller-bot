@@ -1,5 +1,6 @@
-"""Send plain text and photo broadcasts, checkpointing each Telegram message."""
+"""Send text and photo broadcasts, checkpointing each Telegram message."""
 
+import json
 import time
 
 from aiogram import Bot
@@ -11,7 +12,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramServerError,
 )
-from aiogram.types import BufferedInputFile, LinkPreviewOptions
+from aiogram.types import BufferedInputFile, LinkPreviewOptions, MessageEntity
 
 from app.storage.announcements import claim_announcement, update_announcement_delivery
 from app.storage.database import Database
@@ -61,6 +62,19 @@ class AnnouncementNotifier:
             await update_announcement_delivery(self.database, delivery, status='sent')
             return 0
         kind, text = parts[part_index]
+        entities = []
+        if ranges := json.loads(delivery['bold_ranges']):
+            character_offset = 0
+            for _, part in parts[: part_index + 1]:
+                character_offset = delivery['text'].index(part, character_offset) + len(part)
+            start = len(delivery['text'][: character_offset - len(text)].encode('utf-16-le')) // 2
+            end = start + len(text.encode('utf-16-le')) // 2
+            for left, right in ranges:
+                first, last = max(left, start), min(right, end)
+                if first < last:
+                    entities.append(
+                        MessageEntity(type='bold', offset=first - start, length=last - first)
+                    )
         image_file_id = None
         try:
             if kind == 'photo':
@@ -69,6 +83,7 @@ class AnnouncementNotifier:
                     photo=delivery['image_file_id']
                     or BufferedInputFile(delivery['image'], filename='announcement.jpg'),
                     caption=text or None,
+                    caption_entities=entities or None,
                     parse_mode=None,
                 )
                 if message.photo:
@@ -77,6 +92,7 @@ class AnnouncementNotifier:
                 await bot.send_message(
                     delivery['user_id'],
                     text,
+                    entities=entities or None,
                     parse_mode=None,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )

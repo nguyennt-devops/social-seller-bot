@@ -66,6 +66,7 @@ async function mockAnnouncements(page: Page, demoMode = false) {
       const created: Announcement = {
         id: state.items.length + 1,
         text: body.text,
+        bold_ranges: body.bold_ranges,
         has_image: !!body.image_data_url,
         created_at: Date.now() / 1000,
         created_by: 999,
@@ -84,7 +85,7 @@ async function mockAnnouncements(page: Page, demoMode = false) {
     page.getByRole("heading", { name: "Thông báo", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("3 khách hàng nhận thông báo", { exact: true }),
+    page.getByText("3 Khách hàng nhận thông báo", { exact: true }),
   ).toBeVisible();
   return state;
 }
@@ -144,6 +145,50 @@ test("admin composes text, photos and combined announcements with previews and l
   expect(state.requests[2].text).toContain("Bản cập nhật hôm nay");
   expect(state.requests[2].image_data_url).toBeTruthy();
   expect(errors).toEqual([]);
+});
+
+test("selected text and rich clipboard bold appear in preview and sent history", async ({
+  page,
+}) => {
+  const state = await mockAnnouncements(page);
+  const editor = page.getByLabel("Nội dung", { exact: true });
+  await editor.fill("🛒 Tin mới ");
+  await editor.evaluate((element: HTMLTextAreaElement) =>
+    element.setSelectionRange(3, 10),
+  );
+  await page.getByRole("button", { name: "In đậm", exact: true }).click();
+  const preview = page.locator(".announcement-preview-text");
+  await expect(preview.locator("strong")).toHaveText(["Tin mới"]);
+  await editor.evaluate((element: HTMLTextAreaElement) => {
+    element.setSelectionRange(element.value.length, element.value.length);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/html",
+      '<span style="font-weight: 700">Ưu đãi</span><script>ignored</script>',
+    );
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      }),
+    );
+  });
+  await expect(preview.locator("strong")).toHaveText(["Tin mới", "Ưu đãi"]);
+  await page
+    .getByRole("button", { name: "Gửi thông báo", exact: true })
+    .click();
+  await expect(page.locator(".announcement-history p strong")).toHaveText([
+    "Tin mới",
+    "Ưu đãi",
+  ]);
+  expect(state.requests[0]).toMatchObject({
+    text: "🛒 Tin mới Ưu đãi",
+    bold_ranges: [
+      [3, 10],
+      [11, 17],
+    ],
+  });
 });
 
 test("send failures preserve the draft and request identity while invalid images are rejected", async ({

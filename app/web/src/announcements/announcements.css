@@ -332,3 +332,12 @@
     width: 100%;
   }
 }
+.announcement-formatting {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  color: var(--text-muted, #526474);
+  font-size: 12px;
+}

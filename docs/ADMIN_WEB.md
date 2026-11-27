@@ -7,8 +7,9 @@ tương tác với bot; admin được loại khỏi danh sách nhận. Trang hi
 ô nhập nội dung, ảnh đính kèm, bản xem trước kiểu Telegram và 20 lượt gửi gần nhất.
 Kết quả tự cập nhật với số đã gửi, đang chờ và không gửi được.
 
-- Có thể gửi riêng văn bản, riêng ảnh hoặc cả hai. Nội dung là văn bản thuần,
-  giữ xuống dòng; các ký hiệu HTML không được thực thi hay dùng để định dạng.
+- Có thể gửi riêng văn bản, riêng ảnh hoặc cả hai. Bôi đen một đoạn rồi bấm **In đậm**
+  để bật hoặc tắt định dạng. Nội dung dán từ nguồn có chữ đậm giữ định dạng này
+  khi clipboard cung cấp HTML. Phần xem trước hiển thị chữ đậm và giữ xuống dòng.
 - Nội dung tối đa 12.000 ký tự; ảnh JPG/PNG/WebP tối đa 8 MB, 20 triệu điểm ảnh.
   Server kiểm tra ảnh thật, sửa hướng ảnh và chuyển thành JPEG trước khi xếp hàng.
 - Ảnh xuất hiện trước nội dung. Nếu nội dung dài hơn giới hạn chú thích ảnh,

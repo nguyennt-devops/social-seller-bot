@@ -117,6 +117,7 @@ export type View =
   | "settings";
 
 export interface Announcement {
+  bold_ranges?: [number, number][];
   id: number;
   text: string;
   has_image: boolean | number;

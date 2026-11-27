@@ -54,6 +54,24 @@ def register_announcement_routes(
                 'Thông báo không hợp lệ. Nội dung tối đa 12.000 ký tự.', 'invalid_announcement', 422
             ) from error
         text = body.text.strip()
+        boundaries = {0}
+        offset = 0
+        for character in body.text:
+            offset += 2 if ord(character) > 0xFFFF else 1
+            boundaries.add(offset)
+        trimmed_start = (
+            len(body.text[: len(body.text) - len(body.text.lstrip())].encode('utf-16-le')) // 2
+        )
+        trimmed_end = trimmed_start + len(text.encode('utf-16-le')) // 2
+        bold_ranges = []
+        previous_end = 0
+        for start, end in body.bold_ranges:
+            if start not in boundaries or end not in boundaries or not previous_end <= start < end:
+                raise ShopError('Vùng chữ đậm không hợp lệ.', 'invalid_announcement', 422)
+            previous_end = end
+            start, end = max(start, trimmed_start), min(end, trimmed_end)
+            if start < end:
+                bold_ranges.append((start - trimmed_start, end - trimmed_start))
         if not text and body.image_data_url is None:
             raise ShopError('Vui lòng nhập nội dung hoặc chọn một ảnh.', 'empty_announcement', 422)
         prepared_image = await asyncio.to_thread(normalize_announcement_image, body.image_data_url)
@@ -64,5 +82,6 @@ def register_announcement_routes(
             admin_ids=configuration.admin_ids,
             text=text,
             image=prepared_image,
+            bold_ranges=bold_ranges,
         )
         return (await list_announcements(database, announcement_id))[0]
