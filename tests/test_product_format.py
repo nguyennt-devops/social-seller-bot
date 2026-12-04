@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.errors import ShopError
+from app.core.errors import ShopError
 from app.inventory.formats import (
     DEFAULT_PRODUCT_FORMAT,
     ProductFormatError,

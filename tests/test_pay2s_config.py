@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.config import Config, load_config
+from app.core.config import Config, load_config
 
 
 class Pay2SConfigurationTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class Pay2SConfigurationTests(unittest.TestCase):
     def test_moving_modules_keeps_database_and_env_at_project_root(self):
         root = Path(__file__).resolve().parents[1]
         with patch.dict(os.environ, self.settings(DB_PATH='data/shop.db'), clear=True):
-            with patch('app.config.load_dotenv') as load_dotenv:
+            with patch('app.core.config.load_dotenv') as load_dotenv:
                 configuration = load_config()
         load_dotenv.assert_called_once_with(root / '.env')
         self.assertEqual(Path(configuration.database_path), root / 'data' / 'shop.db')
@@ -37,7 +37,10 @@ class Pay2SConfigurationTests(unittest.TestCase):
         }
 
     def test_complete_configuration_keeps_account_as_string_and_enables_topups(self):
-        with patch.dict(os.environ, self.settings(), clear=True), patch('app.config.load_dotenv'):
+        with (
+            patch.dict(os.environ, self.settings(), clear=True),
+            patch('app.core.config.load_dotenv'),
+        ):
             configuration = load_config()
         self.assertTrue(configuration.topups_enabled)
         self.assertEqual(configuration.bank_account, '0012345')
@@ -55,7 +58,7 @@ class Pay2SConfigurationTests(unittest.TestCase):
             with (
                 self.subTest(changes=changes),
                 patch.dict(os.environ, self.settings(**changes), clear=True),
-                patch('app.config.load_dotenv'),
+                patch('app.core.config.load_dotenv'),
                 self.assertRaises(ValueError),
             ):
                 load_config()

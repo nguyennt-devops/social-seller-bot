@@ -5,10 +5,10 @@ import re
 from aiogram import BaseMiddleware
 from aiogram.types import Message
 
-from app.errors import ShopError
-from app.i18n import translate, using_language
+from app.core.errors import ShopError
+from app.core.i18n import translate, using_language
 from app.telegram.callbacks import answer_callback
-from app.telegram.ui import back_menu, support_footer
+from app.telegram.keyboards import back_menu, support_footer
 
 
 class OrderAdmissionMiddleware(BaseMiddleware):

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import aiosqlite
 
-from app.api_keys import ApiKeyVault, hash_api_key
-from app.config import DATABASE_CONFIG_PREFIX, Config
-from app.constants import (
+from app.core.api_keys import ApiKeyVault, hash_api_key
+from app.core.config import DATABASE_CONFIG_PREFIX, Config
+from app.core.constants import (
     API_MAX_QUANTITY,
     BOT_MAX_QUANTITY,
     MAX_TOPUP,
@@ -21,9 +21,9 @@ from app.constants import (
     TOPUP_TTL_SECONDS,
     USDT_TOPUP_GRACE_SECONDS,
 )
-from app.errors import ShopError
-from app.i18n import LANGUAGES
-from app.identifiers import make_order_id, make_topup_reference
+from app.core.errors import ShopError
+from app.core.i18n import LANGUAGES
+from app.core.identifiers import make_order_id, make_topup_reference
 from app.inventory.formats import (
     DEFAULT_PRODUCT_FORMAT,
     ProductFormatError,
@@ -34,8 +34,8 @@ from app.inventory.formats import (
     validate_accounts,
 )
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
-from app.payments.pay2s import Pay2STransaction
-from app.payments.usdt_bep20 import (
+from app.payments.pay2s_webhook import Pay2STransaction
+from app.payments.usdt_watcher import (
     USDT_AMOUNT_SCALE,
     USDT_AMOUNT_SLOTS,
     UsdtTransfer,
@@ -44,14 +44,14 @@ from app.payments.usdt_bep20 import (
     valid_bep20_address,
 )
 from app.storage.migrations import SchemaMigrations
-from app.storage.reconciliation import OPEN_ISSUE
-from app.storage.restocks import RESTOCK_NOTIFICATION_THRESHOLD, enqueue_restock
-from app.storage.settings import (
+from app.storage.reconciliation_repo import OPEN_ISSUE
+from app.storage.restocks_repo import RESTOCK_NOTIFICATION_THRESHOLD, enqueue_restock
+from app.storage.settings_repo import (
     DEFAULT_INVENTORY_IMPORT_MAX_MB,
     INVENTORY_IMPORT_MAX_MB_KEY,
     resolve_payment_settings,
 )
-from app.storage.usdt import apply_usdt_transfers
+from app.storage.usdt_repo import apply_usdt_transfers
 
 
 class Database:
@@ -72,6 +72,10 @@ class Database:
 
     async def initialize(self):
         await SchemaMigrations(self).apply()
+
+    async def ping(self) -> None:
+        async with self.connect() as connection:
+            await connection.execute('SELECT 1')
 
     async def acquire_order_slot(
         self, user_id: int, token: str, limit: int, time_to_live_seconds: int
@@ -109,10 +113,19 @@ class Database:
             await connection.execute('DELETE FROM order_processing WHERE token=?', (token,))
             await connection.commit()
 
-    async def expire_topups(self, connection: aiosqlite.Connection, stamp: int):
+    async def expire_topups(self, connection: aiosqlite.Connection, stamp: int) -> bool:
+        expired = await (
+            await connection.execute(
+                "SELECT 1 FROM topups WHERE status='pending' AND expires_at<=? LIMIT 1",
+                (stamp,),
+            )
+        ).fetchone()
+        if expired is None:
+            return False
         await connection.execute(
             "UPDATE topups SET status='expired' WHERE status='pending' AND expires_at<=?", (stamp,)
         )
+        return True
 
     async def _available_topup_reference(self, connection: aiosqlite.Connection) -> str:
         for _ in range(100):
@@ -278,11 +291,14 @@ class Database:
         self,
         product_id: int,
         *,
+        name: str | None = None,
         price=None,
         active=None,
         format: str | None = None,
-        product_type: str | None = None,
     ):
+        # product_type is fixed when the product is created and cannot be changed here.
+        if name is not None and (not name.strip() or len(name.strip()) > 80):
+            raise ShopError('Tên cần 1–80 ký tự.')
         if price is not None and not 1 <= price <= MAX_TOPUP:
             raise ShopError('Giá phải từ 1 đến 10.000.000.')
         if format is not None:
@@ -290,22 +306,18 @@ class Database:
                 format = normalize_format(format)
             except ProductFormatError as error:
                 raise ShopError(str(error)) from error
-        if product_type is not None and (
-            not product_type.strip() or len(product_type.strip()) > 80
-        ):
-            raise ShopError('Product type cần từ 1 đến 80 ký tự.')
         async with self.connect() as connection:
             cursor = await connection.execute(
                 """
-                UPDATE products SET price=COALESCE(?, price), active=COALESCE(?, active),
-                    format=COALESCE(?, format), product_type=COALESCE(?, product_type)
+                UPDATE products SET name=COALESCE(?, name), price=COALESCE(?, price),
+                    active=COALESCE(?, active), format=COALESCE(?, format)
                     WHERE id=? AND deleted_at IS NULL
             """,
                 (
+                    name.strip() if name is not None else None,
                     price,
                     active,
                     format,
-                    product_type.strip() if product_type is not None else None,
                     product_id,
                 ),
             )
@@ -380,8 +392,16 @@ class Database:
             await connection.commit()
             return added, total - added
 
-    async def unsold_accounts(self, product_id: int) -> tuple[aiosqlite.Row, bytes]:
+    async def export_unsold_accounts(
+        self,
+        product_id: int,
+        *,
+        quantity: int | None = None,
+        remove: bool = False,
+    ) -> tuple[aiosqlite.Row, bytes, int]:
         async with self.connect() as connection:
+            if remove:
+                await connection.execute('BEGIN IMMEDIATE')
             product = await (
                 await connection.execute(
                     'SELECT * FROM products WHERE id=? AND deleted_at IS NULL', (product_id,)
@@ -389,20 +409,49 @@ class Database:
             ).fetchone()
             if product is None:
                 raise ShopError('Không tìm thấy sản phẩm.', 'product_not_found', 404)
-            rows = await (
-                await connection.execute(
-                    'SELECT * FROM inventory WHERE product_id=? AND order_id IS NULL ORDER BY id',
-                    (product_id,),
-                )
-            ).fetchall()
+            if quantity is not None:
+                rows = await (
+                    await connection.execute(
+                        'SELECT * FROM inventory WHERE product_id=? AND order_id IS NULL ORDER BY id LIMIT ?',
+                        (product_id, quantity),
+                    )
+                ).fetchall()
+            else:
+                rows = await (
+                    await connection.execute(
+                        'SELECT * FROM inventory WHERE product_id=? AND order_id IS NULL ORDER BY id',
+                        (product_id,),
+                    )
+                ).fetchall()
             if not rows:
                 raise ShopError('Chưa có tài khoản chưa bán để tải về.', 'empty_stock', 422)
+            if quantity is not None and len(rows) < quantity:
+                raise ShopError(
+                    f'Kho chỉ còn {len(rows)} tài khoản chưa bán.',
+                    'insufficient_stock',
+                    409,
+                )
             try:
-                return product, render_accounts(product['format'], rows, omit_empty=True)
+                body = render_accounts(product['format'], rows, omit_empty=True)
             except ProductFormatError as error:
                 raise ShopError(
                     'Hàng chưa sẵn sàng. Vui lòng liên hệ hỗ trợ.', 'invalid_inventory', 409
                 ) from error
+            if remove:
+                ids = [row['id'] for row in rows]
+                for start in range(0, len(ids), 500):
+                    chunk = ids[start : start + 500]
+                    placeholders = ','.join('?' for _ in chunk)
+                    await connection.execute(
+                        f'DELETE FROM inventory WHERE order_id IS NULL AND id IN ({placeholders})',
+                        chunk,
+                    )
+                await connection.commit()
+            return product, body, len(rows)
+
+    async def unsold_accounts(self, product_id: int) -> tuple[aiosqlite.Row, bytes]:
+        product, body, _ = await self.export_unsold_accounts(product_id)
+        return product, body
 
     async def clear_unsold_accounts(self, product_id: int) -> int:
         async with self.connect() as connection:
@@ -422,6 +471,68 @@ class Database:
                 raise ShopError('Chưa có tài khoản chưa bán để xóa.', 'empty_stock', 422)
             await connection.commit()
             return cursor.rowcount
+
+    async def delete_unsold_by_keys(self, product_id: int, raw_keys: Iterable[str]) -> dict:
+        unique_keys: list[str] = []
+        seen: set[str] = set()
+        for raw in raw_keys:
+            cleaned = raw.strip()
+            if '|' in cleaned:
+                cleaned = cleaned.split('|', 1)[0].strip()
+            if not cleaned:
+                continue
+            folded = cleaned.casefold()
+            if folded not in seen:
+                seen.add(folded)
+                unique_keys.append(cleaned)
+        if not unique_keys:
+            raise ShopError('Vui lòng nhập ít nhất 1 khóa cần xóa.', 'empty_keys', 422)
+        async with self.connect() as connection:
+            await connection.execute('BEGIN IMMEDIATE')
+            product = await (
+                await connection.execute(
+                    'SELECT id, format FROM products WHERE id=? AND deleted_at IS NULL',
+                    (product_id,),
+                )
+            ).fetchone()
+            if product is None:
+                raise ShopError('Không tìm thấy sản phẩm.', 'product_not_found', 404)
+            fields = set(format_fields(product['format']))
+            has_username = 'username' in fields
+            has_email = 'email' in fields
+            deleted = 0
+            for start in range(0, len(unique_keys), 250):
+                chunk = unique_keys[start : start + 250]
+                placeholders = ','.join('?' for _ in chunk)
+                if has_username and has_email:
+                    cursor = await connection.execute(
+                        f"""DELETE FROM inventory
+                        WHERE product_id=? AND order_id IS NULL
+                          AND (username COLLATE NOCASE IN ({placeholders})
+                               OR email COLLATE NOCASE IN ({placeholders}))""",
+                        (product_id, *chunk, *chunk),
+                    )
+                elif has_username:
+                    cursor = await connection.execute(
+                        f"""DELETE FROM inventory
+                        WHERE product_id=? AND order_id IS NULL
+                          AND username COLLATE NOCASE IN ({placeholders})""",
+                        (product_id, *chunk),
+                    )
+                else:
+                    cursor = await connection.execute(
+                        f"""DELETE FROM inventory
+                        WHERE product_id=? AND order_id IS NULL
+                          AND email COLLATE NOCASE IN ({placeholders})""",
+                        (product_id, *chunk),
+                    )
+                deleted += cursor.rowcount
+            await connection.commit()
+        return {
+            'deleted': deleted,
+            'requested': len(unique_keys),
+            'not_found': max(0, len(unique_keys) - deleted),
+        }
 
     async def get_settings(self) -> dict[str, str]:
         async with self.connect() as connection:
@@ -617,8 +728,8 @@ class Database:
     async def has_active_usdt_topups(self, grace_seconds: int = USDT_TOPUP_GRACE_SECONDS) -> bool:
         async with self.connect() as connection:
             stamp = int(time.time())
-            await self.expire_topups(connection, stamp)
-            await connection.commit()
+            if await self.expire_topups(connection, stamp):
+                await connection.commit()
             row = await (
                 await connection.execute(
                     """SELECT 1 FROM topups
@@ -670,8 +781,8 @@ class Database:
 
     async def topups(self, user_id=None, pending_only=False, offset=0, limit=10):
         async with self.connect() as connection:
-            await self.expire_topups(connection, int(time.time()))
-            await connection.commit()
+            if await self.expire_topups(connection, int(time.time())):
+                await connection.commit()
             return list(
                 await (
                     await connection.execute(

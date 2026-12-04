@@ -6,14 +6,14 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from app.config import Config
-from app.errors import ShopError
-from app.payments.qr import render_usdt_qr_png
-from app.payments.usdt_bep20 import (
+from app.core.config import Config
+from app.core.errors import ShopError
+from app.payments.usdt_watcher import (
     UsdtBep20Watcher,
     UsdtTransfer,
     format_usdt_wei,
 )
+from app.payments.vietqr import render_usdt_qr_png
 from app.storage.database import Database
 
 
@@ -195,7 +195,7 @@ class UsdtBep20Tests(unittest.IsolatedAsyncioTestCase):
             return [self.transfer()]
 
         with (
-            patch('app.payments.usdt_bep20.fetch_incoming_usdt_transfers', side_effect=fetch),
+            patch('app.payments.usdt_watcher.fetch_incoming_usdt_transfers', side_effect=fetch),
             patch.object(
                 self.database, 'apply_usdt_transfers', side_effect=RuntimeError('DB failed')
             ),
@@ -269,7 +269,7 @@ class UsdtBep20Tests(unittest.IsolatedAsyncioTestCase):
             self.configuration, self.database, notify_topup=notify, interval=5.0
         )
         with patch(
-            'app.payments.usdt_bep20.fetch_incoming_usdt_transfers',
+            'app.payments.usdt_watcher.fetch_incoming_usdt_transfers',
             new=AsyncMock(return_value=[tx_match, tx_wrong]),
         ):
             credited = await watcher.poll_once()

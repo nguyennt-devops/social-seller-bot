@@ -17,14 +17,14 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.config import BASE_DIR, load_config
+from app.core.config import BASE_DIR, load_config
 
 logger = logging.getLogger('pikamc')
-VERSION = '2026.10.1'
+VERSION = '2026.11.2'
 # SHA-256 digests published on the official cloudflare/cloudflared release assets.
 DIGESTS = {
-    'amd64': '3bfc539f45d2620c71debb7a86be0efa737ed5ccbad9eb85c787116900e5c586',
-    'arm64': '2c65dfabf616c40efc7545d107d7a57ad5e21377e2964b7e88af19a238074a46',
+    'amd64': '56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf',
+    'arm64': '04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281',
 }
 
 
@@ -38,12 +38,14 @@ def file_digest(path):
 
 def cloudflared_binary(cache_root):
     if platform.system() != 'Linux':
-        raise ValueError('start_pikamc.py dành cho Linux/PIKAMC. Development dùng bot.py.')
+        raise ValueError(
+            'start_pikamc.py is for Linux/PIKAMC only. Use bot.py for local development.'
+        )
     arch = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(
         platform.machine().lower()
     )
     if arch is None:
-        raise ValueError('Kiến trúc máy chủ chưa được hỗ trợ bởi launcher.')
+        raise ValueError('Unsupported server architecture for the cloudflared launcher.')
     directory = Path(cache_root) / VERSION / arch
     directory.mkdir(parents=True, exist_ok=True)
     binary = directory / 'cloudflared'
@@ -54,19 +56,23 @@ def cloudflared_binary(cache_root):
     url = f'https://github.com/cloudflare/cloudflared/releases/download/{VERSION}/cloudflared-linux-{arch}'
     temporary = None
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            with tempfile.NamedTemporaryFile(
-                dir=directory, prefix='download-', delete=False
-            ) as output:
-                temporary = Path(output.name)
-                size = 0
-                while chunk := response.read(64 * 1024):
-                    size += len(chunk)
-                    if size > 128 * 1024 * 1024:
-                        raise ValueError('File cloudflared tải về vượt giới hạn cho phép.')
-                    output.write(chunk)
+        with (
+            urllib.request.urlopen(url, timeout=60) as response,
+            tempfile.NamedTemporaryFile(dir=directory, prefix='download-', delete=False) as output,
+        ):
+            temporary = Path(output.name)
+            size = 0
+            while chunk := response.read(64 * 1024):
+                size += len(chunk)
+                if size > 128 * 1024 * 1024:
+                    raise ValueError(
+                        'Downloaded cloudflared binary exceeds the maximum allowed size.'
+                    )
+                output.write(chunk)
         if file_digest(temporary) != DIGESTS[arch]:
-            raise ValueError('Checksum cloudflared không khớp. Không chạy file tải về.')
+            raise ValueError(
+                'Checksum mismatch for downloaded cloudflared binary; aborting execution.'
+            )
         temporary.chmod(0o700)
         temporary.replace(binary)
         return binary
@@ -79,7 +85,9 @@ def wait_for_api(bot, configuration, stopped, timeout=60):
     deadline = time.monotonic() + timeout
     while not stopped.is_set() and time.monotonic() < deadline:
         if bot.poll() is not None:
-            raise RuntimeError('Bot đã dừng trước khi API sẵn sàng; kiểm tra log phía trên.')
+            raise RuntimeError(
+                'Bot exited before the local API became ready; check the logs above.'
+            )
         connection = http.client.HTTPConnection('127.0.0.1', configuration.api_bind_port, timeout=1)
         try:
             connection.request(
@@ -95,7 +103,7 @@ def wait_for_api(bot, configuration, stopped, timeout=60):
         stopped.wait(0.25)
     if stopped.is_set():
         return False
-    raise RuntimeError('API chưa sẵn sàng sau 60 giây. Tunnel chưa được khởi chạy.')
+    raise RuntimeError('Local API did not become ready within 60 seconds; tunnel was not started.')
 
 
 def stop_children(children, timeout=15):
@@ -118,7 +126,7 @@ def transport_protocol(value: str | None = None):
         value = os.getenv('TUNNEL_TRANSPORT_PROTOCOL', 'http2')
     protocol = value.strip().lower()
     if protocol not in ('auto', 'http2', 'quic'):
-        raise ValueError('TUNNEL_TRANSPORT_PROTOCOL chỉ nhận auto, http2 hoặc quic.')
+        raise ValueError('TUNNEL_TRANSPORT_PROTOCOL must be auto, http2, or quic.')
     return protocol
 
 
@@ -190,10 +198,12 @@ def main():
     try:
         configuration = load_config()
         if not configuration.is_production or not configuration.api_enabled:
-            raise ValueError('Launcher tunnel cần APP_ENV=production và API_ENABLED=true.')
+            raise ValueError('Tunnel launcher requires APP_ENV=production and API_ENABLED=true.')
         token = os.getenv('CLOUDFLARE_TUNNEL_TOKEN', '').strip()
         if not token or any(character.isspace() for character in token):
-            raise ValueError('Điền riêng token tunnel vào CLOUDFLARE_TUNNEL_TOKEN trong .env.')
+            raise ValueError(
+                'CLOUDFLARE_TUNNEL_TOKEN must be set to a valid token in .env without whitespace.'
+            )
         protocol = transport_protocol(configuration.tunnel_transport_protocol)
         binary = cloudflared_binary(BASE_DIR / '.runtime' / 'cloudflared')
         return supervise(configuration, binary, token, protocol)

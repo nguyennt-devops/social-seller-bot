@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass, field
 
-from app.config import Config
-from app.orders import OrderLimiter
+from app.core.config import Config
+from app.core.order_limiter import OrderLimiter
 from app.storage.database import Database
 
 

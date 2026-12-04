@@ -6,14 +6,15 @@ from typing import TYPE_CHECKING
 
 import aiosqlite
 
-from app.config import DATABASE_CONFIG_PREFIX
-from app.constants import TOPUP_TTL_SECONDS
+from app.core.config import DATABASE_CONFIG_PREFIX
+from app.core.constants import TOPUP_TTL_SECONDS
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.models import INVENTORY_FIELDS
-from app.storage.announcements import initialize_announcement_schema
-from app.storage.restocks import initialize_restock_schema
+from app.storage.announcements_repo import initialize_announcement_schema
+from app.storage.customers_repo import initialize_customer_schema
+from app.storage.restocks_repo import initialize_restock_schema
 from app.storage.schema import BASE_SCHEMA_SQL, INVENTORY_CREATE_SQL, INVENTORY_INDEX_SQL
-from app.storage.settings import DEFAULT_INVENTORY_IMPORT_MAX_MB, INVENTORY_IMPORT_MAX_MB_KEY
+from app.storage.settings_repo import DEFAULT_INVENTORY_IMPORT_MAX_MB, INVENTORY_IMPORT_MAX_MB_KEY
 
 if TYPE_CHECKING:
     from app.storage.database import Database
@@ -48,6 +49,7 @@ class SchemaMigrations:
             await self.database._init_api_keys(connection)
             await initialize_restock_schema(connection)
             await initialize_announcement_schema(connection)
+            await initialize_customer_schema(connection)
             await connection.commit()
 
     async def _allow_zero_amount_orders(self, connection: aiosqlite.Connection):

@@ -1,0 +1,85 @@
+.customer-balance-form {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted, rgba(21, 108, 84, 0.04));
+}
+
+.customer-balance-form h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.customer-balance-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.customer-balance-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.customer-balance-actions button.active-credit {
+  border-color: var(--accent, #156c54);
+  background: rgba(21, 108, 84, 0.12);
+  color: var(--accent, #156c54);
+}
+
+.customer-balance-actions button.active-debit {
+  border-color: #c2410c;
+  background: rgba(194, 65, 12, 0.1);
+  color: #c2410c;
+}
+
+.customer-section-title {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.customer-activity-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.customer-activity-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+
+.customer-activity-item small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.customer-delta-pos {
+  color: var(--accent, #156c54);
+  font-weight: 600;
+}
+
+.customer-delta-neg {
+  color: #c2410c;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .customer-balance-row {
+    grid-template-columns: 1fr;
+  }
+}

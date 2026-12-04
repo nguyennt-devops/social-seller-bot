@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.config import load_config
+from app.core.config import load_config
 
 
 class ApiEnvironmentTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ApiEnvironmentTests(unittest.TestCase):
                 'DB_PATH': str(Path(directory) / 'shop.db'),
                 **settings,
             }
-            with patch.dict(os.environ, env, clear=True), patch('app.config.load_dotenv'):
+            with patch.dict(os.environ, env, clear=True), patch('app.core.config.load_dotenv'):
                 return load_config()
 
     def test_development_keeps_custom_host_port_and_local_base_url(self):

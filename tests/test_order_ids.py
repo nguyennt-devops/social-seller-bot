@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from app.errors import ShopError
-from app.identifiers import make_order_id
+from app.core.errors import ShopError
+from app.core.identifiers import make_order_id
 from app.inventory.models import InventoryAccount
 from app.storage.database import Database
 

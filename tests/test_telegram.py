@@ -24,17 +24,17 @@ from aiogram.methods import (
 )
 from aiogram.types import CallbackQuery, Chat, Document, Message, MessageEntity, Update, User
 
-from app.api.application import create_app
-from app.api_keys import hash_api_key
-from app.config import Config
-from app.errors import ShopError
+from app.api.app_factory import create_app
+from app.core.api_keys import hash_api_key
+from app.core.config import Config
+from app.core.errors import ShopError
 from app.inventory.models import InventoryAccount
-from app.payments.qr import PaymentQRError
+from app.payments.vietqr import PaymentQRError
 from app.storage.database import Database
+from app.telegram.bot_app import Shop
 from app.telegram.commands import setup_commands
-from app.telegram.expiry import MessageExpiry
-from app.telegram.shop import Shop
 from app.telegram.states import ShopStates
+from app.telegram.topup_expiry import MessageExpiry
 
 NOW = datetime.now(timezone.utc)
 
@@ -493,7 +493,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row['recovery_password'])
 
     async def test_restock_notification_buy_button_opens_quantity_for_its_product(self):
-        from app.telegram.restocks import RestockNotifier
+        from app.telegram.restock_notifier import RestockNotifier
 
         await self.message('/start')
         product_id = await self.database.add_product(
@@ -789,7 +789,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.database.user(1))['balance'], 30000)
 
     @patch(
-        'app.telegram.handlers.payments.generate_bank_qr',
+        'app.telegram.handlers.payments_handler.generate_bank_qr',
         new_callable=AsyncMock,
         return_value=b'png-from-pay2s',
     )
@@ -812,7 +812,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         topups = await self.database.topups(1)
         self.assertEqual(len(topups), 1)
         self.assertEqual((await self.database.user(1))['balance'], 0)
-        self.assertRegex(topups[0]['reference'], r'^[A-Z0-9]{13}$')
+        self.assertRegex(topups[0]['reference'], r'^BOT[A-Z0-9]{10}$')
         photo = next(method for method in self.session.calls if isinstance(method, SendPhoto))
         self.assertEqual(photo.chat_id, 1)
         self.assertEqual(photo.photo.data, b'png-from-pay2s')
@@ -831,7 +831,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         )
 
     @patch(
-        'app.telegram.handlers.payments.generate_bank_qr',
+        'app.telegram.handlers.payments_handler.generate_bank_qr',
         new_callable=AsyncMock,
         side_effect=PaymentQRError('Pay2S lỗi. Thử lại.'),
     )
@@ -863,7 +863,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.database.user(10))
 
     @patch(
-        'app.telegram.handlers.payments.generate_bank_qr',
+        'app.telegram.handlers.payments_handler.generate_bank_qr',
         new_callable=AsyncMock,
         return_value=b'png',
     )

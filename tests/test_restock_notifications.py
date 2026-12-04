@@ -11,12 +11,12 @@ import httpx
 from aiogram.exceptions import TelegramForbiddenError, TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import SendMessage
 
-from app.api.application import create_app
-from app.config import Config
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.core.runtime import start_services
 from app.inventory.models import InventoryAccount
-from app.runtime import start_services
 from app.storage.database import Database
-from app.storage.restocks import (
+from app.storage.restocks_repo import (
     DELIVERIES_SQL,
     DELIVERY_LEASE_SECONDS,
     NOTIFICATIONS_SQL,
@@ -24,7 +24,7 @@ from app.storage.restocks import (
     finish_delivery,
     subscribe_customer,
 )
-from app.telegram.restocks import RestockNotifier, restock_message
+from app.telegram.restock_notifier import RestockNotifier, restock_message
 
 
 class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
@@ -180,24 +180,13 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(await self.notification_count(), 0)
 
-    async def test_demo_uploads_and_unauthorized_uploads_do_not_queue(self):
+    async def test_unauthorized_uploads_do_not_queue(self):
         response = await self.client.post(
             f'/api/admin/products/{self.product_id}/inventory',
             content=b'a@example.com|secret',
             headers={'Authorization': 'Bearer invalid'},
         )
         self.assertEqual(response.status_code, 401)
-        await self.client.aclose()
-        self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(
-                create_app(replace(self.configuration, demo_mode=True), self.database)
-            ),
-            base_url='http://test',
-            headers={'Authorization': f'Bearer {self.key}', 'X-Product-Format': 'Email|Password'},
-        )
-        await self.queue()
-        self.assertEqual(await self.notification_count(), 0)
-        self.assertEqual((await self.upload(1, prefix='demo-', notify='always')).status_code, 200)
         self.assertEqual(await self.notification_count(), 0)
 
     async def test_leases_survive_restart_and_prevent_competing_workers(self):
@@ -272,8 +261,8 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
                 worker = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
                 application = create_app(self.configuration, self.database, telegram_bot=shared_bot)
                 with (
-                    patch('app.api.application.Bot', return_value=self.bot) as bot_factory,
-                    patch('app.api.application.RestockNotifier', return_value=worker),
+                    patch('app.api.app_factory.Bot', return_value=self.bot) as bot_factory,
+                    patch('app.api.app_factory.RestockNotifier', return_value=worker),
                 ):
                     async with application.router.lifespan_context(application):
                         worker.start.assert_awaited_once_with(self.bot)
@@ -285,13 +274,6 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
                         bot_factory.assert_not_called()
                         self.bot.session.close.assert_not_awaited()
 
-    async def test_demo_lifespan_never_starts_telegram_delivery(self):
-        application = create_app(replace(self.configuration, demo_mode=True), self.database)
-        with patch('app.api.application.Bot') as bot_factory:
-            async with application.router.lifespan_context(application):
-                pass
-        bot_factory.assert_not_called()
-
     async def test_bot_without_api_starts_and_stops_restock_worker(self):
         dispatcher = SimpleNamespace(start_polling=AsyncMock())
         shop = SimpleNamespace(
@@ -302,8 +284,8 @@ class RestockNotificationsTests(unittest.IsolatedAsyncioTestCase):
         worker = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
         watcher = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
         with (
-            patch('app.runtime.RestockNotifier', return_value=worker),
-            patch('app.runtime.UsdtBep20Watcher', return_value=watcher),
+            patch('app.core.runtime.RestockNotifier', return_value=worker),
+            patch('app.core.runtime.UsdtBep20Watcher', return_value=watcher),
         ):
             await start_services(self.bot, shop)
         worker.start.assert_awaited_once_with(self.bot)

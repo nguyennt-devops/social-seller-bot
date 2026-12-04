@@ -14,15 +14,15 @@ class NewProduct(BaseModel):
     description: str = Field(default='', max_length=1000)
     price: int = Field(ge=1, le=10_000_000, strict=True)
     format: str = DEFAULT_PRODUCT_FORMAT
-    product_type: str = Field(default='default', min_length=1, max_length=80)
+    # product_type is not accepted from clients: new products always get the default type.
 
 
 class ProductChanges(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     price: int | None = Field(default=None, ge=1, le=10_000_000, strict=True)
     active: bool | None = None
     format: str | None = None
-    product_type: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode='after')
     def validate_changes(self) -> Self:
@@ -59,6 +59,24 @@ class BankSettingsUpdate(BaseModel):
     bank_owner: str = Field(max_length=100)
     pay2s_gateway: str = Field(max_length=30, pattern=r'^[A-Za-z0-9]*$')
     bank_topups_enabled: bool = Field(strict=True)
+
+
+class ExportInventoryRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    quantity: int | None = Field(default=None, ge=1, le=100_000, strict=True)
+    remove: bool = Field(default=False, strict=True)
+
+
+class DeleteInventoryKeysRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    keys: list[str] = Field(min_length=1, max_length=5000)
+
+
+class BalanceAdjustment(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    action: Literal['credit', 'debit']
+    amount: int = Field(ge=1, le=10_000_000, strict=True)
+    note: str = Field(min_length=2, max_length=200)
 
 
 class WarrantyRequest(BaseModel):

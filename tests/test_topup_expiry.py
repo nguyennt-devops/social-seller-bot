@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.constants import TOPUP_TTL_SECONDS
-from app.errors import ShopError
-from app.payments.pay2s import Pay2STransaction
+from app.core.constants import TOPUP_TTL_SECONDS
+from app.core.errors import ShopError
+from app.payments.pay2s_webhook import Pay2STransaction
 from app.storage.database import Database
 
 

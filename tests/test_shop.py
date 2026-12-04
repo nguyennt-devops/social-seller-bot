@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from app.errors import ShopError
+from app.core.errors import ShopError
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
 from app.storage.database import Database
 
@@ -89,10 +89,15 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 )
             ).fetchone()
         self.assertEqual(row['product_type'], 'hotmail')
-        await self.database.set_product(product_id, product_type='hotmail-graph')
+        # The type is fixed at creation: renaming works and leaves the type untouched.
+        with self.assertRaises(TypeError):
+            await self.database.set_product(product_id, product_type='hotmail-graph')  # type: ignore[call-arg]
+        await self.database.set_product(product_id, name='Renamed Mail')
         updated = await self.database.product(product_id)
-        self.assertEqual(updated['product_type'], 'hotmail-graph')
-        # Existing inventory keeps its snapshot; newly imported inventory uses the new type.
+        self.assertEqual(updated['name'], 'Renamed Mail')
+        self.assertEqual(updated['product_type'], 'hotmail')
+        with self.assertRaises(ShopError):
+            await self.database.set_product(product_id, name='   ')
         await self.database.add_inventory(
             product_id, [InventoryAccount(email='typed2@example.com')]
         )
@@ -103,7 +108,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                     (product_id,),
                 )
             ).fetchall()
-        self.assertEqual([row['product_type'] for row in rows], ['hotmail', 'hotmail-graph'])
+        self.assertEqual([row['product_type'] for row in rows], ['hotmail', 'hotmail'])
 
     async def test_concurrent_confirmation_is_idempotent(self):
         await self.fund()

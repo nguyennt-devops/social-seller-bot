@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 import start_pikamc as launcher
-from app.config import Config
+from app.core.config import Config
 
 
 class PikamcLauncherTests(unittest.TestCase):

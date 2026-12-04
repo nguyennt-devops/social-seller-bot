@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.payments.usdt_bep20 import (
+from app.payments.usdt_watcher import (
     BSC_RPC_URL,
     MIN_CONFIRMATIONS,
     TRANSFER_TOPIC,
@@ -155,7 +155,7 @@ class PublicNodeScannerTests(unittest.IsolatedAsyncioTestCase):
     async def test_potentially_truncated_response_does_not_advance_cursor(self):
         progress = ScanProgress(after_block=9975)
         with (
-            patch('app.payments.usdt_bep20.MAX_LOGS_PER_BATCH', 1),
+            patch('app.payments.usdt_watcher.MAX_LOGS_PER_BATCH', 1),
             self.assertRaisesRegex(BscRpcError, 'truncated'),
         ):
             await self.fetch(self.rpc_session([self.transfer_log()]), progress)

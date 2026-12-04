@@ -9,10 +9,10 @@ import uvicorn
 from aiogram import Bot
 from aiogram.types import Chat, Message
 
-from app.config import Config
-from app.runtime import start_services
+from app.core.config import Config
+from app.core.runtime import start_services
 from app.storage.database import Database
-from app.telegram.shop import Shop
+from app.telegram.bot_app import Shop
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):

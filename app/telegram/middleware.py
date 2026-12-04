@@ -7,14 +7,14 @@ from aiogram import BaseMiddleware
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 
-from app.errors import ShopError
-from app.i18n import current_language, translate, translate_error
-from app.storage.restocks import subscribe_customer
+from app.core.errors import ShopError
+from app.core.i18n import current_language, translate, translate_error
+from app.storage.restocks_repo import subscribe_customer
 from app.telegram.callbacks import answer_callback
 from app.telegram.commands import sync_chat_commands
 from app.telegram.context import BotContext
-from app.telegram.pages import send_page
-from app.telegram.ui import back_menu, support_footer
+from app.telegram.keyboards import back_menu, support_footer
+from app.telegram.pagination import send_page
 
 logger = logging.getLogger(__name__)
 

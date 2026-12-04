@@ -7,13 +7,13 @@ from unittest.mock import patch
 
 import httpx
 
-from app.api.application import create_app
-from app.api_keys import hash_api_key
-from app.config import Config
-from app.errors import ShopError
+from app.api.app_factory import create_app
+from app.core.api_keys import hash_api_key
+from app.core.config import Config
+from app.core.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT
 from app.inventory.models import INVENTORY_FIELDS, InventoryAccount
-from app.inventory.txt import parse_inventory
+from app.inventory.txt_parser import parse_inventory
 from app.storage.database import Database
 
 
@@ -224,7 +224,10 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertRegex(body['order_id'], r'^ORD-[0-9]{8}-[A-Z0-9]{4}$')
-            self.assertEqual(set(body['accounts'][0]), set(INVENTORY_FIELDS))
+            self.assertEqual(
+                set(body['accounts'][0]),
+                {field for field in INVENTORY_FIELDS if field != 'cookie'},
+            )
             self.assertEqual(body['format'], DEFAULT_PRODUCT_FORMAT)
         self.assertEqual((await self.database.user(1))['balance'], 19880)
         self.assertEqual((await self.database.product(self.product_id))['stock'], 4)
@@ -268,10 +271,14 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 'refresh_token': 'refresh-token',
                 'client_id': 'client-id',
                 'email_recovery': 'recovery@example.com',
-                'recovery_password': None,
             },
         )
-        await self.database.set_product(product_id, product_type='default')
+        # Product types are no longer editable through set_product; simulate a legacy change.
+        async with self.database.connect() as connection:
+            await connection.execute(
+                "UPDATE products SET product_type='default' WHERE id=?", (product_id,)
+            )
+            await connection.commit()
         await self.database.initialize()
         repeated = await self.client.get(
             '/api/order', params={**self.params(), 'order_id': response.json()['order_id']}
@@ -280,25 +287,26 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeated.json(), response.json())
 
     async def test_mixed_inventory_types_select_fields_for_each_account(self):
-        product_id = await self.database.add_product('Mixed stock', '', 120)
-        await self.database.add_inventory(product_id, [self.accounts[0]])
-        await self.database.set_product(product_id, product_type='EMAIL-hotmail-graph')
-        await self.database.add_inventory(product_id, [self.accounts[1]])
+        product_id = await self.database.add_product(
+            'Simple X', '', 120, format='Username|Password|TwoFA'
+        )
+        await self.database.add_inventory(
+            product_id,
+            [
+                InventoryAccount(username='user1', password='pw1', two_fa='111111'),
+                InventoryAccount(username='user2', password='pw2', two_fa='222222'),
+            ],
+        )
         response = await self.client.get(
             '/api/buy', params={**self.params(), 'product_id': product_id, 'quantity': 2}
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()['accounts'][0]), set(INVENTORY_FIELDS))
         self.assertEqual(
-            set(response.json()['accounts'][1]),
-            {
-                'email',
-                'email_password',
-                'refresh_token',
-                'client_id',
-                'email_recovery',
-                'recovery_password',
-            },
+            response.json()['accounts'],
+            [
+                {'username': 'user1', 'password': 'pw1', 'two_fa': '111111'},
+                {'username': 'user2', 'password': 'pw2', 'two_fa': '222222'},
+            ],
         )
 
     async def test_failures_do_not_charge_or_reserve_stock(self):

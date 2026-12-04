@@ -6,7 +6,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
-from app.i18n import translate, using_language
+from app.core.i18n import translate, using_language
 
 logger = logging.getLogger(__name__)
 

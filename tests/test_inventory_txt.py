@@ -1,10 +1,10 @@
 import unittest
 from dataclasses import asdict
 
-from app.errors import ShopError
+from app.core.errors import ShopError
 from app.inventory.formats import DEFAULT_PRODUCT_FORMAT, render_accounts
 from app.inventory.models import InventoryAccount
-from app.inventory.txt import iter_inventory, parse_inventory
+from app.inventory.txt_parser import iter_inventory, parse_inventory
 
 HOTMAIL_FORMAT = 'Email|Password|RefreshToken|ClientId|EmailRecovery|PasswordRecovery'
 

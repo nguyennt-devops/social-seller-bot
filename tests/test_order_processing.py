@@ -7,11 +7,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from app.config import Config
-from app.errors import ShopError
+from app.core.config import Config
+from app.core.errors import ShopError
+from app.core.order_limiter import OrderLimiter
 from app.inventory.delivery import ExportCancelled, order_file
 from app.inventory.models import InventoryAccount
-from app.orders import OrderLimiter
 from app.storage.database import Database
 
 

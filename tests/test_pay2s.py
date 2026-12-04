@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock
 
 import httpx
 
-from app.api.application import create_app
-from app.config import Config
-from app.errors import ShopError
-from app.payments.pay2s import HOOK_PATH, parse_payload
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.core.errors import ShopError
+from app.payments.pay2s_webhook import HOOK_PATH, parse_payload
 from app.storage.database import Database
 
 
@@ -208,7 +208,7 @@ class Pay2STests(unittest.IsolatedAsyncioTestCase):
         await self.post()
         for changes in (
             {'transferAmount': 30000},
-            {'content': 'NAP9999'},
+            {'content': 'BOT99999999A1'},
             {'accountNumber': '999999'},
         ):
             response = await self.post([self.transaction(**changes)])
@@ -256,8 +256,8 @@ class Pay2STests(unittest.IsolatedAsyncioTestCase):
         for index, content in enumerate(
             (
                 'some ordinary bank transfer',
-                'NAP999999',
-                f'{self.topup["reference"]} NAP999999',
+                'BOT99999999A1',
+                f'{self.topup["reference"]} BOT99999999A1',
                 f'XN AP{self.topup["id"]}',
                 f'{self.topup["reference"]}0',
                 f'X{self.topup["reference"]}',

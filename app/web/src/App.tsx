@@ -1,12 +1,13 @@
-import { navigation, currentView, viewPath } from "./navigation";
+import { navigation, currentView, viewPath } from "./lib/navigation";
 import {
   StatisticCard,
   QuickAction,
   InformationNotice,
-} from "./dashboard/OverviewWidgets";
-import SettingsView from "./settings/SettingsView";
-import Announcements from "./announcements/Announcements";
-import Orders from "./Orders";
+} from "./features/dashboard/OverviewWidgets";
+import SettingsView from "./pages/SettingsPage";
+import Announcements from "./pages/AnnouncementsPage";
+import Customers from "./pages/CustomersPage";
+import Orders from "./pages/OrdersPage";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -22,32 +23,33 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import ServerStatus from "./ServerStatus";
+import ServerStatus from "./pages/ServerStatusPage";
 
-import RevenueChart from "./RevenueChart";
-import Transactions, { TransactionDialog } from "./Transactions";
+import RevenueChart from "./features/dashboard/RevenueChart";
+import Transactions, { TransactionDialog } from "./pages/TransactionsPage";
 import {
   ApiError,
   downloadAdminFile,
   request,
   restoreAdminSession,
   verifyAdmin,
-} from "./api";
+} from "./lib/apiClient";
 import {
   getErrorMessage,
   formatMoney,
   formatNumber,
   formatTitleCase,
-} from "./formatting";
-import { Login } from "./components/authentication";
-import { CreateButton, Empty, Skeleton } from "./components/common";
+} from "./lib/formatters";
+import { Login } from "./features/auth/LoginForm";
+import { CreateButton, Empty, Skeleton } from "./components/Common";
 import {
   ClearStockForm,
   DeleteProductForm,
+  ExportStockForm,
   ImportForm,
   ProductForm,
   ProductTable,
-} from "./components/products";
+} from "./features/products/ProductForms";
 import type {
   Overview,
   RevenuePeriod,
@@ -56,12 +58,13 @@ import type {
   TransactionsData,
   TransactionStatus,
   View,
-} from "./types";
+} from "./lib/types";
 
 type ModalState =
   | { type: "product"; product?: Product }
   | { type: "delete-product"; product: Product }
   | { type: "clear-stock"; product: Product }
+  | { type: "export-stock"; product: Product }
   | { type: "import"; product?: Product; products: Product[] }
   | { type: "transaction"; transaction: Transaction };
 type DashboardSnapshot = {
@@ -208,7 +211,7 @@ export default function App() {
   useEffect(() => {
     if (!authenticated) return;
     let disposed = false;
-    let pending: AbortController | undefined;
+    let active: symbol | undefined;
     let timer: number | undefined;
     let failures = 0;
     const available = () => !document.hidden && navigator.onLine;
@@ -219,20 +222,18 @@ export default function App() {
     );
 
     async function load(foreground = false) {
-      if (disposed || pending || !available()) return;
+      if (disposed || active || !available()) return;
       window.clearTimeout(timer);
-      const controller = new AbortController();
-      pending = controller;
-      const current = () => !disposed && pending === controller;
+      const token = Symbol();
+      active = token;
+      const current = () => !disposed && active === token;
       if (foreground) setBusy(true);
-      const options = { signal: controller.signal };
       try {
         const [overview, products, transactions] = await Promise.all([
-          api<Overview>(`/overview?period=${revenuePeriod}`, options),
-          api<{ items: Product[] }>("/products", options),
+          api<Overview>(`/overview?period=${revenuePeriod}`),
+          api<{ items: Product[] }>("/products"),
           api<TransactionsData>(
             `/transactions?offset=${transactionOffset}&limit=${transactionPageSize}&status=${transactionStatus}&q=${encodeURIComponent(appliedQuery)}`,
-            options,
           ),
         ]);
         if (!current()) return;
@@ -262,11 +263,9 @@ export default function App() {
         if (!current()) return;
         failures += 1;
         setError(getErrorMessage(error));
-        // Cancel the remaining requests if one part of the snapshot failed.
-        controller.abort();
       } finally {
         if (current()) {
-          pending = undefined;
+          active = undefined;
           setBusy(false);
           if (available()) {
             const delay = Math.min(
@@ -281,8 +280,7 @@ export default function App() {
 
     function pause() {
       window.clearTimeout(timer);
-      pending?.abort();
-      pending = undefined;
+      active = undefined;
       setBusy(false);
     }
     function resume() {
@@ -307,7 +305,7 @@ export default function App() {
     return () => {
       disposed = true;
       window.clearTimeout(timer);
-      pending?.abort();
+      active = undefined;
       window.removeEventListener("focus", resume);
       window.removeEventListener("online", resume);
       window.removeEventListener("offline", offline);
@@ -349,22 +347,37 @@ export default function App() {
     setModal({ type: "delete-product", product });
   const clearStock = (product: Product) =>
     setModal({ type: "clear-stock", product });
+  const downloadStock = (product: Product) =>
+    setModal({ type: "export-stock", product });
   const upload = (product?: Product) =>
     setModal({ type: "import", product, products: data?.products ?? [] });
-  async function downloadStock(product: Product) {
+  async function exportStock(
+    product: Product,
+    quantity: number | null,
+    remove: boolean,
+  ) {
     try {
-      await downloadAdminFile(
-        `/products/${product.id}/inventory`,
+      const exported = await downloadAdminFile(
+        `/products/${product.id}/inventory/export`,
         `kho-${product.id}.txt`,
+        {
+          method: "POST",
+          body: JSON.stringify({ quantity, remove }),
+        },
       );
-      success(`Đã tải ${formatNumber(product.stock)} tài khoản chưa bán.`);
+      const count = exported ?? quantity ?? product.stock;
+      success(
+        remove
+          ? `Đã tải và xóa ${formatNumber(count)} tài khoản khỏi kho.`
+          : `Đã tải ${formatNumber(count)} tài khoản chưa bán.`,
+      );
     } catch (error) {
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
         clearSession();
         setToast("Phiên quản trị đã kết thúc. Vui lòng đăng nhập lại.");
         return;
       }
-      setError(getErrorMessage(error));
+      throw error;
     }
   }
   async function saveProduct(body: object, id?: number) {
@@ -408,12 +421,16 @@ export default function App() {
       );
     }
   }
-  async function importStock(file: File, product: Product, notify: boolean) {
+  async function importStock(
+    source: File | string,
+    product: Product,
+    notify: boolean,
+  ) {
     const result = await api<{ added: number; skipped: number }>(
       `/products/${product.id}/inventory${notify ? "?notify=always" : ""}`,
       {
         method: "POST",
-        body: file,
+        body: source,
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
           "X-Product-Format": product.format,
@@ -547,16 +564,8 @@ export default function App() {
           </nav>
           <div className="sidebar-note">
             <Sparkles className="note-icon" size={20} />
-            <strong>
-              {data?.overview.demo_mode
-                ? "Dữ liệu mô phỏng"
-                : "Đồng bộ cùng bot"}
-            </strong>
-            <p>
-              {data?.overview.demo_mode
-                ? "Thao tác chỉ ảnh hưởng dữ liệu demo."
-                : "Thay đổi trên web được lưu trực tiếp vào cửa hàng Telegram."}
-            </p>
+            <strong>Đồng bộ cùng bot</strong>
+            <p>Thay đổi trên web được lưu trực tiếp vào cửa hàng Telegram.</p>
           </div>
           <div className="admin-profile">
             <div className="avatar">AD</div>
@@ -592,12 +601,7 @@ export default function App() {
           <main id="main" tabIndex={-1}>
             <div className="page-heading">
               <div>
-                <h1>
-                  {page.label}{" "}
-                  {data?.overview.demo_mode && (
-                    <span className="pill warning">Dữ liệu demo</span>
-                  )}
-                </h1>
+                <h1>{page.label}</h1>
                 <p>{page.description}</p>
               </div>
               <div className="heading-actions">
@@ -874,7 +878,16 @@ export default function App() {
                     <Orders
                       api={api}
                       refreshVersion={version}
-                      demoMode={!!data.overview.demo_mode}
+                    />
+                  )}
+                  {view === "customers" && (
+                    <Customers
+                      api={api}
+                      refreshVersion={version}
+                      onBalanceAdjusted={(message) => {
+                        setToast(message);
+                        refresh();
+                      }}
                     />
                   )}
                   {view === "transactions" && (
@@ -904,7 +917,6 @@ export default function App() {
                   {view === "announcements" && (
                     <Announcements
                       api={api}
-                      demoMode={!!data.overview.demo_mode}
                       refreshVersion={version}
                     />
                   )}
@@ -935,9 +947,7 @@ export default function App() {
             <footer className="page-footer">
               <span>
                 <span className="dot" />
-                {data?.overview.demo_mode
-                  ? "Dữ liệu giả để kiểm tra UI"
-                  : "Dữ liệu thực từ cửa hàng"}
+                Dữ liệu thực từ cửa hàng
               </span>
               <span>
                 {updated
@@ -987,6 +997,32 @@ export default function App() {
               `Đã xóa ${formatNumber(result.deleted)} tài khoản chưa bán.`,
             );
           }}
+          clearByKeys={async (keys) => {
+            const result = await api<{
+              deleted: number;
+              requested: number;
+              not_found: number;
+            }>(`/products/${modal.product.id}/inventory/delete`, {
+              method: "POST",
+              body: JSON.stringify({ keys }),
+            });
+            success(
+              result.deleted > 0
+                ? result.not_found > 0
+                  ? `Đã xóa ${formatNumber(result.deleted)} tài khoản · Không tìm thấy ${formatNumber(result.not_found)} mục.`
+                  : `Đã xóa ${formatNumber(result.deleted)} tài khoản chưa bán.`
+                : "Không tìm thấy tài khoản nào khớp trong kho chưa bán.",
+            );
+          }}
+        />
+      )}
+      {modal?.type === "export-stock" && (
+        <ExportStockForm
+          product={modal.product}
+          close={() => setModal(undefined)}
+          exportStock={(quantity, remove) =>
+            exportStock(modal.product, quantity, remove)
+          }
         />
       )}
       {modal?.type === "import" && data && (
@@ -994,7 +1030,6 @@ export default function App() {
           products={modal.products}
           selected={modal.product}
           maxFileMb={data.overview.settings.inventory_import_max_mb}
-          demoMode={!!data.overview.demo_mode}
           save={importStock}
           close={() => setModal(undefined)}
         />

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import "../revenue-period.css";
+import "../styles/revenue-period.css";
 
 export default function StyledSelect<OptionValue extends string | number>({
   value,

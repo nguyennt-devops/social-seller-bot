@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.dev import CHILD_ENV, reload_enabled, source_snapshot, stop_child, supervise
+from app.core.dev_reloader import CHILD_ENV, reload_enabled, source_snapshot, stop_child, supervise
 
 
 class DevReloadTests(unittest.TestCase):
@@ -54,12 +54,12 @@ class DevReloadTests(unittest.TestCase):
 
         with (
             patch(
-                'app.dev.source_snapshot',
+                'app.core.dev_reloader.source_snapshot',
                 side_effect=[{}, {'changed': (1, 1)}, {'changed': (1, 1)}],
             ),
-            patch('app.dev.subprocess.Popen', side_effect=start),
-            patch('app.dev.stop_child', side_effect=stop),
-            patch('app.dev.time.sleep', side_effect=[None, None, KeyboardInterrupt]),
+            patch('app.core.dev_reloader.subprocess.Popen', side_effect=start),
+            patch('app.core.dev_reloader.stop_child', side_effect=stop),
+            patch('app.core.dev_reloader.time.sleep', side_effect=[None, None, KeyboardInterrupt]),
         ):
             supervise(Path('bot.py'))
         self.assertEqual(events, ['start', 'stop-first', 'start', 'stop-second'])

@@ -46,7 +46,7 @@ Không cần gọi API đăng ký Hook hay lưu mật khẩu tài khoản Pay2S 
 ## Luồng nạp tiền
 
 1. Khách chọn Nạp tiền trong bot: 10.000, 50.000, 100.000, 200.000, 500.000 hoặc Số khác (10.000–10.000.000).
-2. Bot tạo mã nạp ngẫu nhiên 13 ký tự chữ in hoa và số, ví dụ `A1B2C3D4E5F6G`, gọi API VietQR của Pay2S rồi gửi ảnh QR cùng thông tin ngân hàng và nội dung chuyển khoản. QR điền sẵn số tiền và nội dung; không có nút mở link thanh toán.
+2. Bot tạo mã nạp gồm tiền tố `BOT` + 10 ký tự chữ in hoa và số ngẫu nhiên (tổng 13 ký tự), ví dụ `BOTA1B2C3D4E5`, gọi API VietQR của Pay2S rồi gửi ảnh QR cùng thông tin ngân hàng và nội dung chuyển khoản. QR điền sẵn số tiền và nội dung; không có nút mở link thanh toán.
 3. Khách chuyển **đúng số tiền và nội dung**.
 4. Pay2S gửi giao dịch tới endpoint. Bot kiểm tra token, ngân hàng, tài khoản, chiều tiền vào, mã nạp và số tiền.
 5. Nếu khớp một yêu cầu đang chờ và còn hạn **5 phút từ lúc tạo**, bot cộng ví đúng một lần, lưu lịch sử nạp và gửi thông báo cho khách.
@@ -74,11 +74,11 @@ Mẫu dữ liệu kiểm thử, không phải giao dịch thật:
       "transactionDate": "2026-10-16 10:00:00",
       "transactionNumber": "BANK-TXN-10001",
       "accountNumber": "00123456789",
-      "content": "CHUYEN TIEN A1B2C3D4E5F6G",
+      "content": "CHUYEN TIEN BOTA1B2C3D4E5",
       "transferType": "IN",
       "transferAmount": 20000,
       "checksum": "PAY2S-UNIQUE-TRANSACTION",
-      "paymentCode": "A1B2C3D4E5F6G"
+      "paymentCode": "BOTA1B2C3D4E5"
     }
   ]
 }
@@ -86,9 +86,9 @@ Mẫu dữ liệu kiểm thử, không phải giao dịch thật:
 
 Mảng `transactions` có từ 1–100 giao dịch, body tối đa 1 MB. Receiver cũng nhận một object giao dịch trực tiếp theo các ví dụ dashboard cũ. `id` nhận số nguyên hoặc chuỗi; số tiền phải là số nguyên dương. Tài khoản giữ dạng chuỗi. Chấp nhận trường bổ sung; không yêu cầu `extraData` hoặc thông tin người chuyển.
 
-Mã nạp được tìm trong `content` hoặc `paymentCode` (nếu có), không phân biệt hoa/thường, và đối chiếu chính xác với `topups.reference`. Chỉ khớp nguyên mã 13 ký tự có cả chữ và số; nếu xuất hiện hai mã khác nhau thì không cộng tự động. Mỗi mã mới không có tiền tố hoặc dấu gạch, được kiểm tra trùng và lưu cố định theo yêu cầu nạp. Mã `NAP<ID>` của yêu cầu cũ vẫn được hỗ trợ; cập nhật không đổi nội dung chuyển khoản đã gửi cho khách.
+Mã nạp được tìm trong `content` hoặc `paymentCode` (nếu có), không phân biệt hoa/thường, và đối chiếu chính xác với `topups.reference`. Chỉ khớp duy nhất mã có tiền tố `BOT` theo sau bởi 10 ký tự gồm cả chữ và số (`BOT[A-Z0-9]{10}`); nếu xuất hiện hai mã khác nhau thì không cộng tự động.
 
-Nếu Hook Pay2S đang lọc riêng tiền tố NAP, bỏ bộ lọc đó hoặc đổi mẫu nhận diện thành mã 13 ký tự `[A-Z0-9]{13}`. Receiver tự đọc mã từ content nên không bắt buộc Pay2S gửi paymentCode.
+Trên dashboard Pay2S, cấu hình **Cấu trúc mã thanh toán** với Tiền tố `BOT`, Hậu tố chữ và số độ dài cố định `10` ký tự, không khoảng trắng, và bật lọc giao dịch có mã thanh toán để bỏ qua giao dịch ngoài ngay từ Pay2S. Receiver vẫn tự đọc mã từ `content` nên không bắt buộc Pay2S gửi `paymentCode`.
 
 Receiver xác thực bằng token Bearer theo tài liệu User Webhook. `checksum` được dùng làm định danh chống trùng nếu có; không coi trường này là chữ ký HMAC của IPN.
 

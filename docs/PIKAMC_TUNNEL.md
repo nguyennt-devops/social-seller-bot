@@ -68,8 +68,8 @@ Nhấn **Lưu → Chạy**. Startup mặc định cài requirements rồi chạy
 tải binary Linux amd64/arm64 chính thức, kiểm tra SHA-256, lưu cache trong `.runtime/`,
 chạy bot, đợi `/health` local trả OK rồi khởi chạy connector. Không cần root hoặc systemd.
 
-Binary được ghim ở bản `2026.10.1`, có digest từ
-[release chính thức](https://github.com/cloudflare/cloudflared/releases/tag/2026.10.1).
+Binary được ghim ở bản `2026.11.2`, có digest từ
+[release chính thức](https://github.com/cloudflare/cloudflared/releases/tag/2026.11.2).
 Lần đầu cần truy cập GitHub để tải khoảng 40 MB; lần sau dùng cache đã kiểm tra checksum.
 Token được truyền qua biến môi trường `TUNNEL_TOKEN`, không đưa vào command line.
 Launcher mặc định dùng `http2` qua TCP để tránh timeout QUIC trên hosting chặn UDP.

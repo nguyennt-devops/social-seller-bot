@@ -5,8 +5,8 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from app.api_keys import hash_api_key
-from app.errors import ShopError
+from app.core.api_keys import hash_api_key
+from app.core.errors import ShopError
 from app.storage.database import Database
 
 

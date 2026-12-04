@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from string import Formatter
 
-from app.i18n import ENGLISH, current_language, translate, using_language
+from app.core.i18n import ENGLISH, current_language, translate, using_language
 from app.storage.database import Database
 
 

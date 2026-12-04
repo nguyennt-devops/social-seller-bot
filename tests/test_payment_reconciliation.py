@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 
 import httpx
 
-from app.api.application import create_app
-from app.config import Config
-from app.payments.pay2s import Pay2STransaction
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.payments.pay2s_webhook import Pay2STransaction
 from app.storage.database import Database
-from app.storage.reconciliation import resolve_issue
+from app.storage.reconciliation_repo import resolve_issue
 
 
 class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
@@ -181,7 +181,7 @@ class PaymentReconciliationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_dismiss_preserves_wallet_and_original_reason_and_webhook_retry(self):
-        receipt, transaction = await self.receipt(content='NAP99999')
+        receipt, transaction = await self.receipt(content='BOT99999999A1')
         response = await self.resolve(receipt['id'], action='dismiss', reference='')
         self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.resolve(receipt['id'], action='dismiss')).status_code, 409)

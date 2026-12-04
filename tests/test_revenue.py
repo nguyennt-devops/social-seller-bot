@@ -3,7 +3,7 @@ from datetime import datetime
 
 import aiosqlite
 
-from app.storage.revenue import revenue_series
+from app.storage.revenue_repo import revenue_series
 
 
 class RevenueTests(unittest.IsolatedAsyncioTestCase):

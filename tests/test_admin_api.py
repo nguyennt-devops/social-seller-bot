@@ -10,9 +10,9 @@ import httpx
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import SendDocument
 
-from app.api.application import create_app
-from app.config import Config
-from app.errors import ShopError
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.core.errors import ShopError
 from app.storage.database import Database
 
 
@@ -296,29 +296,44 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
                 'description': 'Test',
                 'price': 15000,
                 'format': 'Email|Password',
-                'product_type': 'email-hotmail',
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
         product_id = response.json()['id']
+        # The type is fixed server-side at creation and cannot be supplied by clients.
+        self.assertEqual((await self.database.product(product_id))['product_type'], 'default')
+        rejected = await self.client.post(
+            '/api/admin/products',
+            headers=self.auth,
+            json={
+                'name': 'Typed mail',
+                'price': 15000,
+                'format': 'Email|Password',
+                'product_type': 'email-hotmail',
+            },
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
         changes = {
+            'name': 'Renamed mail',
             'price': 20000,
             'active': False,
             'format': 'Email|Password',
-            'product_type': 'email',
         }
         response = await self.client.patch(
             f'/api/admin/products/{product_id}', headers=self.auth, json=changes
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['active'], 0)
+        self.assertEqual(response.json()['name'], 'Renamed mail')
+        self.assertEqual(response.json()['product_type'], 'default')
         products = (await self.client.get('/api/admin/products', headers=self.auth)).json()['items']
         self.assertEqual(len(products), 2)
         for update in (
             {'format': 'Unknown'},
             {'price': 0},
             {'price': '20000'},
-            {'product_type': ' '},
+            {'name': ' '},
+            {'product_type': 'email'},
         ):
             response = await self.client.patch(
                 f'/api/admin/products/{product_id}', headers=self.auth, json={**changes, **update}
@@ -345,7 +360,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json(), {**original, 'active': 0})
         self.assertEqual(await self.database.products(), [])
 
-        details = {'price': 30000, 'format': 'Email|Password', 'product_type': 'email'}
+        details = {'name': 'Renamed product', 'price': 30000, 'format': 'Email|Password'}
         response = await self.client.patch(path, headers=self.auth, json=details)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {**original, **details, 'active': 0})
@@ -742,7 +757,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any('/admin' in path for path in schema['paths']))
         frontend = Path(self.temp.name) / 'frontend'
         frontend.mkdir()
-        with patch('app.api.admin.ASSETS', frontend):
+        with patch('app.api.admin_routes.ASSETS', frontend):
             self.assertEqual((await self.client.get('/admin')).status_code, 503)
             (frontend / 'index.html').write_text(
                 '<html><script src="/admin/assets/index.js"></script></html>', encoding='utf-8'
@@ -771,7 +786,7 @@ class AdminApiTests(unittest.IsolatedAsyncioTestCase):
         (frontend / 'index.html').write_text(
             '<html><script src="/admin/assets/index.js"></script></html>', encoding='utf-8'
         )
-        with patch('app.api.admin.ASSETS', frontend):
+        with patch('app.api.admin_routes.ASSETS', frontend):
             for path in ('overview', 'products', 'inventory', 'orders', 'transactions', 'settings'):
                 response = await self.client.get(f'/admin/{path}')
                 self.assertEqual(response.status_code, 200)

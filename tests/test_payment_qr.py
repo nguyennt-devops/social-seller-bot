@@ -9,7 +9,7 @@ import aiohttp
 from aiohttp import web
 from PIL import Image
 
-from app.payments.qr import PaymentQRError, extract_qr_image, frame_qr_image, generate_bank_qr
+from app.payments.vietqr import PaymentQRError, extract_qr_image, frame_qr_image, generate_bank_qr
 
 # A plain QR from Pay2S's documented demo account; tests never contact Pay2S.
 PNG = (Path(__file__).parent / 'fixtures' / 'pay2s-qr-plain.png').read_bytes()
@@ -51,7 +51,7 @@ class QRImageTests(unittest.TestCase):
     def test_bad_or_oversized_image_is_not_sent(self):
         with self.assertRaises(PaymentQRError):
             frame_qr_image(b'not an image')
-        with patch('app.payments.qr.MAX_QR_IMAGE_PIXELS', 1), self.assertRaises(PaymentQRError):
+        with patch('app.payments.vietqr.MAX_QR_IMAGE_PIXELS', 1), self.assertRaises(PaymentQRError):
             frame_qr_image(PNG)
 
 
@@ -74,7 +74,7 @@ class Pay2SQRClientTests(unittest.IsolatedAsyncioTestCase):
         await site.start()
         port = site._server.sockets[0].getsockname()[1]
         self.url_patch = patch(
-            'app.payments.qr.PAY2S_QR_URL', f'http://127.0.0.1:{port}/vietqr/generate'
+            'app.payments.vietqr.PAY2S_QR_URL', f'http://127.0.0.1:{port}/vietqr/generate'
         )
         self.url_patch.start()
 
@@ -115,12 +115,15 @@ class Pay2SQRClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('private details', str(error.exception))
 
     async def test_oversized_response_and_timeout_are_rejected(self):
-        with patch('app.payments.qr.MAX_QR_RESPONSE_BYTES', 12), self.assertRaises(PaymentQRError):
+        with (
+            patch('app.payments.vietqr.MAX_QR_RESPONSE_BYTES', 12),
+            self.assertRaises(PaymentQRError),
+        ):
             await self.generate()
         self.delay = 0.1
         timeout = aiohttp.ClientTimeout(total=0.02)
         with (
-            patch('app.payments.qr.aiohttp.ClientTimeout', return_value=timeout),
+            patch('app.payments.vietqr.aiohttp.ClientTimeout', return_value=timeout),
             self.assertRaises(PaymentQRError),
         ):
             await self.generate()

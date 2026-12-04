@@ -6,7 +6,12 @@ from unittest.mock import patch
 import zxingcpp
 from PIL import Image
 
-from app.payments.qr import PaymentQRError, _cached_usdt_qr, generate_usdt_qr, render_usdt_qr_png
+from app.payments.vietqr import (
+    PaymentQRError,
+    _cached_usdt_qr,
+    generate_usdt_qr,
+    render_usdt_qr_png,
+)
 
 
 class UsdtQRTests(unittest.TestCase):
@@ -47,7 +52,7 @@ class UsdtQRCacheTests(unittest.IsolatedAsyncioTestCase):
         self.wallet = '0x742d35cc6634c0532925a3b844bc454e4438f44e'
 
     async def test_same_wallet_is_rendered_once_for_concurrent_and_later_requests(self):
-        with patch('app.payments.qr.render_usdt_qr_png', return_value=b'png') as render:
+        with patch('app.payments.vietqr.render_usdt_qr_png', return_value=b'png') as render:
             results = await asyncio.gather(*(generate_usdt_qr(self.wallet) for _ in range(20)))
             results.append(await generate_usdt_qr('  ' + self.wallet + '  '))
         self.assertEqual(results, [b'png'] * 21)
@@ -56,7 +61,7 @@ class UsdtQRCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_changed_wallet_replaces_cached_image(self):
         other_wallet = '0x' + 'f' * 40
         with patch(
-            'app.payments.qr.render_usdt_qr_png', side_effect=[b'first', b'second']
+            'app.payments.vietqr.render_usdt_qr_png', side_effect=[b'first', b'second']
         ) as render:
             self.assertEqual(await generate_usdt_qr(self.wallet), b'first')
             self.assertEqual(await generate_usdt_qr(other_wallet), b'second')
@@ -66,7 +71,7 @@ class UsdtQRCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_render_failure_is_not_cached_and_can_be_retried(self):
         with patch(
-            'app.payments.qr.render_usdt_qr_png',
+            'app.payments.vietqr.render_usdt_qr_png',
             side_effect=[PaymentQRError('failed'), b'png'],
         ) as render:
             with self.assertRaises(PaymentQRError):

@@ -5,11 +5,11 @@ from pathlib import Path
 
 import httpx
 
-from app.api.application import create_app
-from app.config import Config
-from app.payments.pay2s import Pay2STransaction
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.payments.pay2s_webhook import Pay2STransaction
 from app.storage.database import Database
-from app.storage.reconciliation import resolve_issue
+from app.storage.reconciliation_repo import resolve_issue
 
 
 class TransactionsTests(unittest.IsolatedAsyncioTestCase):
@@ -142,7 +142,7 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reconciliation_is_visible_once_and_retains_audit(self):
         topup = await self.database.create_topup(1, 20000)
-        await self.receipt('NAP999999')
+        await self.receipt('BOT99999999A1')
         issue = (await self.get())['items'][0]
         await resolve_issue(
             self.database,
@@ -158,7 +158,7 @@ class TransactionsTests(unittest.IsolatedAsyncioTestCase):
         row = result['items'][0]
         self.assertEqual(row['source'], 'reconciliation')
         self.assertEqual(row['reference'], topup['reference'])
-        self.assertEqual(row['payment']['reference'], 'NAP999999')
+        self.assertEqual(row['payment']['reference'], 'BOT99999999A1')
         self.assertEqual(row['payment']['note'], 'Checked bank statement')
         self.assertEqual((await self.get())['summary']['total'], 1)
 

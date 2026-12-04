@@ -4,7 +4,6 @@ import io
 import tempfile
 import time
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -15,13 +14,13 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramNetworkError, Tel
 from aiogram.methods import SendMessage
 from PIL import Image
 
-from app.api.application import create_app
-from app.config import Config
-from app.storage.announcements import claim_announcement, update_announcement_delivery
+from app.api.app_factory import create_app
+from app.core.config import Config
+from app.storage.announcements_repo import claim_announcement, update_announcement_delivery
 from app.storage.database import Database
-from app.storage.restocks import DELIVERY_LEASE_SECONDS, subscribe_customer
-from app.telegram.announcements import AnnouncementNotifier, announcement_parts
-from app.telegram.restocks import RestockNotifier
+from app.storage.restocks_repo import DELIVERY_LEASE_SECONDS, subscribe_customer
+from app.telegram.announcement_sender import AnnouncementNotifier, announcement_parts
+from app.telegram.restock_notifier import RestockNotifier
 
 
 def image_data_url():
@@ -226,19 +225,7 @@ class AnnouncementTests(unittest.IsolatedAsyncioTestCase):
             )[0]
         self.assertEqual(status, 'pending')
 
-    async def test_demo_mode_cannot_send_and_empty_audience_is_rejected(self):
-        demo = httpx.AsyncClient(
-            transport=httpx.ASGITransport(
-                create_app(replace(self.configuration, demo_mode=True), self.database)
-            ),
-            base_url='http://test',
-            headers=self.client.headers,
-        )
-        async with demo:
-            response = await demo.post(
-                '/api/admin/announcements', json={'request_id': str(uuid4()), 'text': 'Demo'}
-            )
-            self.assertEqual(response.status_code, 409)
+    async def test_empty_audience_is_rejected(self):
         async with self.database.connect() as connection:
             await connection.execute('DELETE FROM telegram_customers')
             await connection.commit()
