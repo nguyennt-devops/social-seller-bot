@@ -15,9 +15,9 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-import httpx
+import aiohttp
 
 from app.core.config import Config
 from app.core.constants import LOCAL_TZ
@@ -168,12 +168,11 @@ async def upload_backup_to_r2(
     access_key_id: str,
     secret_access_key: str,
     endpoint_url: str = '',
-    client: httpx.AsyncClient | None = None,
+    session: aiohttp.ClientSession | None = None,
 ) -> str:
     """Upload a local gzipped backup file to Cloudflare R2 and return the uploaded object key."""
     base = build_r2_endpoint(account_id, endpoint_url)
-    parsed = httpx.URL(base)
-    host = parsed.netloc.decode('ascii')
+    host = urlsplit(base).netloc
     clean_bucket = bucket.strip().strip('/')
     clean_key = object_key.lstrip('/')
     encoded_bucket = quote(clean_bucket, safe='')
@@ -190,17 +189,19 @@ async def upload_backup_to_r2(
         content_length=size_bytes,
     )
 
-    owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=UPLOAD_TIMEOUT_SECONDS)
+    owns_session = session is None
+    http = session or aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=UPLOAD_TIMEOUT_SECONDS)
+    )
     try:
-        response = await http.put(url, headers=headers, content=_stream_file(file_path))
-        if response.status_code not in (200, 201, 204):
-            detail = response.text.strip()[:300]
-            raise RuntimeError(f'R2 upload rejected with HTTP {response.status_code}: {detail}')
-        return clean_key
+        async with http.put(url, headers=headers, data=_stream_file(file_path)) as response:
+            if response.status not in (200, 201, 204):
+                detail = (await response.text()).strip()[:300]
+                raise RuntimeError(f'R2 upload rejected with HTTP {response.status}: {detail}')
+            return clean_key
     finally:
-        if owns_client:
-            await http.aclose()
+        if owns_session:
+            await http.close()
 
 
 class R2BackupWatcher:
@@ -287,7 +288,7 @@ class R2BackupWatcher:
             if not await self._sleep(wait_seconds):
                 return
 
-    async def run_once(self, *, client: httpx.AsyncClient | None = None) -> dict[str, object]:
+    async def run_once(self, *, session: aiohttp.ClientSession | None = None) -> dict[str, object]:
         db_path = Path(self.configuration.database_path)
         stamp = datetime.now(LOCAL_TZ).strftime('%Y%m%d-%H%M%S')
         prefix = self.configuration.r2_backup_prefix.strip().strip('/')
@@ -309,7 +310,7 @@ class R2BackupWatcher:
                 access_key_id=self.configuration.r2_access_key_id,
                 secret_access_key=self.configuration.r2_secret_access_key,
                 endpoint_url=self.configuration.r2_endpoint_url,
-                client=client,
+                session=session,
             )
 
         if self.database is not None:

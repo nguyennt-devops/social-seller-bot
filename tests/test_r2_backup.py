@@ -8,8 +8,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
-
 from app.core.config import Config, load_config
 from app.storage.database import Database
 from app.storage.r2_backup import (
@@ -77,12 +75,37 @@ class R2BackupTests(unittest.IsolatedAsyncioTestCase):
     async def test_watcher_run_once_uploads_gzip_and_verifies_payload(self) -> None:
         captured: dict[str, object] = {}
 
-        async def handler(request: httpx.Request) -> httpx.Response:
-            captured['method'] = request.method
-            captured['url'] = str(request.url)
-            captured['headers'] = dict(request.headers)
-            captured['body'] = request.read()
-            return httpx.Response(200)
+        class FakeResponse:
+            status = 200
+
+            async def text(self) -> str:
+                return ''
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class FakeSession:
+            def put(self, url, *, headers, data):
+                captured['url'] = url
+                captured['headers'] = dict(headers)
+                captured['data'] = data
+                return FakeResponse()
+
+        class CollectingSession(FakeSession):
+            def put(self, url, *, headers, data):
+                captured['url'] = url
+                captured['headers'] = dict(headers)
+
+                class ReadingResponse(FakeResponse):
+                    async def __aenter__(self_inner):
+                        chunks = [chunk async for chunk in data]
+                        captured['body'] = b''.join(chunks)
+                        return self_inner
+
+                return ReadingResponse()
 
         config = Config(
             bot_token='123:test',
@@ -97,10 +120,8 @@ class R2BackupTests(unittest.IsolatedAsyncioTestCase):
             r2_backup_interval_hours=5,
         )
         watcher = R2BackupWatcher(config, initial_delay=0)
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            result = await watcher.run_once(client=client)
+        result = await watcher.run_once(session=CollectingSession())
 
-        self.assertEqual(captured['method'], 'PUT')
         self.assertRegex(
             str(captured['url']),
             r'^https://acct123\.r2\.cloudflarestorage\.com/shop-backups/backups/shopmail-\d{8}-\d{6}\.db\.gz$',
@@ -149,9 +170,20 @@ class R2BackupTests(unittest.IsolatedAsyncioTestCase):
         db = Database(str(Path(self.temp.name) / 'persisted.db'))
         await db.initialize()
 
-        async def handler(request: httpx.Request) -> httpx.Response:
-            request.read()
-            return httpx.Response(200)
+        class OkSession:
+            def put(self, url, *, headers, data):
+                class OkResponse:
+                    status = 200
+
+                    async def __aenter__(self_inner):
+                        async for _ in data:
+                            pass
+                        return self_inner
+
+                    async def __aexit__(self_inner, *args):
+                        return False
+
+                return OkResponse()
 
         config = Config(
             bot_token='123:test',
@@ -167,8 +199,7 @@ class R2BackupTests(unittest.IsolatedAsyncioTestCase):
         watcher = R2BackupWatcher(config, database=db, initial_delay=30.0)
         self.assertEqual(await watcher.next_delay_seconds(), 30.0)
 
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            await watcher.run_once(client=client)
+        await watcher.run_once(session=OkSession())
 
         saved = int((await db.get_settings())[R2_LAST_BACKUP_AT_KEY])
         restarted = R2BackupWatcher(config, database=db, initial_delay=30.0)
