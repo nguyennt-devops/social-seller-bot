@@ -15,6 +15,7 @@ from app.core.config import load_config
 from app.core.i18n import translate, using_language
 from app.payments.usdt_watcher import UsdtBep20Watcher
 from app.storage.database import Database
+from app.storage.r2_backup import R2BackupWatcher
 from app.telegram.bot_app import Shop
 from app.telegram.commands import setup_commands
 from app.telegram.keyboards import money
@@ -45,15 +46,18 @@ async def start_services(bot: Bot, shop: Shop):
         notify_topup=notify_topup,
         interval=float(shop.configuration.usdt_poll_interval),
     )
+    r2_backup_watcher = R2BackupWatcher(shop.configuration, database=shop.database)
 
     if not shop.configuration.api_enabled:
         restock_notifier = RestockNotifier(shop.database, shop.configuration.admin_ids)
         try:
             await usdt_watcher.start()
+            await r2_backup_watcher.start()
             await restock_notifier.start(bot)
             await dispatcher.start_polling(bot, close_bot_session=False)
         finally:
             await restock_notifier.stop()
+            await r2_backup_watcher.stop()
             await usdt_watcher.stop()
         return
 
@@ -93,6 +97,7 @@ async def start_services(bot: Bot, shop: Shop):
             await asyncio.sleep(0.05)
         logger.info('API ready at %s', shop.configuration.api_base_url)
         await usdt_watcher.start()
+        await r2_backup_watcher.start()
         polling_task = asyncio.create_task(
             dispatcher.start_polling(
                 bot,
@@ -105,6 +110,7 @@ async def start_services(bot: Bot, shop: Shop):
         for task in done:
             await task
     finally:
+        await r2_backup_watcher.stop()
         await usdt_watcher.stop()
         server.should_exit = True
         if polling_task is not None:

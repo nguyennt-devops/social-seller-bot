@@ -70,6 +70,14 @@ class Config:
     order_max_export_mb: int = 40
     order_zip_threshold_mb: int = 10
     tunnel_transport_protocol: str = 'http2'
+    r2_backup_enabled: bool = False
+    r2_account_id: str = ''
+    r2_endpoint_url: str = ''
+    r2_bucket: str = ''
+    r2_access_key_id: str = ''
+    r2_secret_access_key: str = ''
+    r2_backup_prefix: str = 'backups'
+    r2_backup_interval_hours: int = 5
 
     @property
     def bank_topups_enabled(self):
@@ -254,6 +262,24 @@ def load_config() -> Config:
     }
     if order_settings['order_zip_threshold_mb'] > order_settings['order_max_export_mb']:
         raise ValueError('ORDER_ZIP_THRESHOLD_MB must not exceed ORDER_MAX_EXPORT_MB.')
+    r2_backup_enabled = os.getenv('R2_BACKUP_ENABLED', 'false').strip().lower() == 'true'
+    r2_account_id = os.getenv('R2_ACCOUNT_ID', '').strip()
+    r2_endpoint_url = os.getenv('R2_ENDPOINT_URL', '').strip().rstrip('/')
+    r2_bucket = os.getenv('R2_BUCKET', '').strip()
+    r2_access_key_id = os.getenv('R2_ACCESS_KEY_ID', '').strip()
+    r2_secret_access_key = os.getenv('R2_SECRET_ACCESS_KEY', '').strip()
+    r2_backup_prefix = os.getenv('R2_BACKUP_PREFIX', Config.r2_backup_prefix).strip().strip('/')
+    r2_backup_interval_hours = numeric_setting('r2_backup_interval_hours', 1, 168)
+    if r2_backup_enabled and not (
+        (r2_account_id or r2_endpoint_url)
+        and r2_bucket
+        and r2_access_key_id
+        and r2_secret_access_key
+    ):
+        raise ValueError(
+            'R2_BACKUP_ENABLED=true requires R2_ACCOUNT_ID (or R2_ENDPOINT_URL), '
+            'R2_BUCKET, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY.'
+        )
     return Config(
         bot_token=token,
         admin_ids=admins,
@@ -282,5 +308,13 @@ def load_config() -> Config:
         tunnel_transport_protocol=config_value(
             'TUNNEL_TRANSPORT_PROTOCOL', Config.tunnel_transport_protocol
         ),
+        r2_backup_enabled=r2_backup_enabled,
+        r2_account_id=r2_account_id,
+        r2_endpoint_url=r2_endpoint_url,
+        r2_bucket=r2_bucket,
+        r2_access_key_id=r2_access_key_id,
+        r2_secret_access_key=r2_secret_access_key,
+        r2_backup_prefix=r2_backup_prefix,
+        r2_backup_interval_hours=r2_backup_interval_hours,
         **order_settings,
     )
